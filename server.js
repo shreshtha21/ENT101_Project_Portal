@@ -63,7 +63,7 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, '0.0.0.0', async () => {
-  console.log(`ENT101 portal running at http://0.0.0.0:${PORT}`);
+  console.log(`ENT101 portal running at http://localhost:${PORT}`);
   try {
     await db.initDb();
     const res = await db.query('SELECT COUNT(*)::int AS c FROM teams');
