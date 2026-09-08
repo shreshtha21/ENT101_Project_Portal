@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin sign-in — ENT101</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar"><h1>ENT101 AUT'26 — Admin</h1></header>
+<div class="wrap narrow">
+  <div class="card">
+    <h2>Admin sign-in</h2>
+    <p class="sub">Instructor / TA access only.</p>
+    <label for="u">Username</label><input id="u" autocomplete="username">
+    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
+    <div class="row"><button id="go">Sign in</button></div>
+    <div id="msg" class="msg"></div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  const r = await fetch('/admin/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: $('u').value, password: $('p').value }),
+  });
+  const data = await r.json().catch(() => ({}));
+  $('go').disabled = false;
+  if (!r.ok) { const m = $('msg'); m.textContent = data.error || 'Sign-in failed.'; m.className = 'msg show err'; return; }
+  location.href = data.redirect || '/admin.html';
+};
+$('p').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Responses — ENT101 Admin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>ENT101 AUT'26 — Admin</h1>
+  <div class="row" style="margin:0">
+    <button onclick="location.href='/admin/api/export.csv'">Export CSV</button>
+    <button class="ghost" onclick="location.href='/admin/logout'">Log out</button>
+  </div>
+</header>
+<div class="wrap">
+  <h2>Startup preference responses</h2>
+  <div class="stats" id="stats"></div>
+  <p class="sub" style="margin-top:16px">Type a name in the TA POC column and press Enter to assign it. Default is “Not assigned”.</p>
+  <div class="row"><input id="q" placeholder="Search team, coordinator, TA, or startup…" style="max-width:340px"></div>
+  <div class="tablewrap"><table id="tbl"></table></div>
+</div>
+<script>
+let rows = [];
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function render() {
+  const q = document.getElementById('q').value.toLowerCase().trim();
+  const list = rows.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
+  document.getElementById('tbl').innerHTML = `
+    <thead><tr><th>Team</th><th>TA POC</th><th>Coordinator</th><th>Status</th>
+      <th>Pref 1</th><th>Pref 2</th><th>Pref 3</th><th>Updated (UTC)</th></tr></thead>
+    <tbody>${list.map((r) => `
+      <tr>
+        <td><b>${esc(r.team_name)}</b><br><span class="who">${r.members.length} students</span></td>
+        <td><input class="ta-input" data-team="${r.team_id}" value="${esc(r.ta_poc)}"
+              title="Type a TA name and press Enter to assign"></td>
+        <td>${esc(r.coordinator_name)}<br><span class="who">${esc(r.coordinator_roll)}</span></td>
+        <td>${r.submitted ? '<span class="pill done">submitted</span>' : '<span class="pill">pending</span>'}</td>
+        <td>${esc(r.preference1)}${r.reason1 ? `<br><span class="who">${esc(r.reason1)}</span>` : ''}</td>
+        <td>${esc(r.preference2)}${r.reason2 ? `<br><span class="who">${esc(r.reason2)}</span>` : ''}</td>
+        <td>${esc(r.preference3)}${r.reason3 ? `<br><span class="who">${esc(r.reason3)}</span>` : ''}</td>
+        <td>${esc(r.updated_at)}</td>
+      </tr>`).join('')}</tbody>`;
+
+  document.querySelectorAll('.ta-input').forEach((inp) => {
+    inp.addEventListener('keydown', async (e) => {
+      if (e.key !== 'Enter') return;
+      const id = inp.dataset.team;
+      inp.disabled = true;
+      const res = await fetch(`/admin/api/teams/${id}/ta`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ta_poc: inp.value }),
+      });
+      const d = await res.json().catch(() => ({}));
+      inp.disabled = false;
+      if (res.ok) { inp.value = d.ta_poc; const row = rows.find((x) => x.team_id == id); if (row) row.ta_poc = d.ta_poc; }
+      inp.style.borderColor = res.ok ? 'var(--ok)' : 'var(--err)';
+      setTimeout(() => { inp.style.borderColor = ''; }, 900);
+    });
+  });
+}
+
+(async () => {
+  const r = await fetch('/admin/api/responses');
+  if (!r.ok) return location.href = '/admin-login.html';
+  const d = await r.json();
+  rows = d.rows;
+  document.getElementById('stats').innerHTML = `
+    <div class="stat"><b>${d.total}</b><span>teams</span></div>
+    <div class="stat"><b>${d.submitted}</b><span>submitted</span></div>
+    <div class="stat"><b>${d.total - d.submitted}</b><span>pending</span></div>
+    <div class="stat"><b>${d.students}</b><span>students</span></div>
+    <div class="stat"><b>${d.taAssigned}</b><span>TA POCs assigned</span></div>`;
+  render();
+})();
+document.getElementById('q').addEventListener('input', render);
+</script>
+</body>
+</html>

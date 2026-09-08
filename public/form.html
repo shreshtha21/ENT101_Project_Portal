@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Startup preferences — ENT101</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>ENT101 AUT'26 — Startup Preference Portal</h1>
+  <div class="row" style="margin:0">
+    <span class="who" id="who"></span>
+    <button class="ghost" onclick="location.href='/index.html'">&larr; All teams</button>
+    <button class="ghost" onclick="location.href='/auth/logout'">Log out</button>
+  </div>
+</header>
+<div class="wrap" style="max-width:720px">
+  <a class="back" href="/index.html">&larr; Back to all teams</a>
+  <div class="card" id="card">
+    <h2 id="title">Loading…</h2>
+    <p class="sub" id="teamInfo"></p>
+    <div id="form" style="display:none">
+      <div class="pref">
+        <h3>Preference 1 — first choice</h3>
+        <label for="p1">Startup name</label><input id="p1" maxlength="200">
+        <label for="r1">Why this startup? (optional)</label><textarea id="r1" maxlength="1000"></textarea>
+      </div>
+      <div class="pref">
+        <h3>Preference 2 — second choice</h3>
+        <label for="p2">Startup name</label><input id="p2" maxlength="200">
+        <label for="r2">Why this startup? (optional)</label><textarea id="r2" maxlength="1000"></textarea>
+      </div>
+      <div class="pref">
+        <h3>Preference 3 — third choice</h3>
+        <label for="p3">Startup name</label><input id="p3" maxlength="200">
+        <label for="r3">Why this startup? (optional)</label><textarea id="r3" maxlength="1000"></textarea>
+      </div>
+      <div class="row"><button id="save">Submit preferences</button>
+        <span class="who" id="stamp"></span></div>
+    </div>
+    <div id="msg" class="msg"></div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const teamId = parseInt(new URLSearchParams(location.search).get('teamId'), 10);
+const msg = $('msg');
+function show(t, ok) { msg.textContent = t; msg.className = 'msg show ' + (ok ? 'ok' : 'err'); }
+let startups = [];
+
+function fillDatalist() {
+  if (!startups.length) return;
+  const dl = document.createElement('datalist');
+  dl.id = 'startups';
+  dl.innerHTML = startups.map((s) => `<option value="${String(s).replace(/"/g, '&quot;')}">`).join('');
+  document.body.appendChild(dl);
+  ['p1', 'p2', 'p3'].forEach((id) => $(id).setAttribute('list', 'startups'));
+}
+
+(async () => {
+  const meR = await fetch('/auth/me');
+  if (!meR.ok) return location.href = '/login.html';
+  $('who').textContent = (await meR.json()).email;
+
+  const r = await fetch(`/api/teams/${teamId}/form`);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    $('title').textContent = 'Access denied';
+    return show(data.error || 'You cannot access this team’s form.', false);
+  }
+
+  startups = await (await fetch('/api/startups')).json().catch(() => []);
+  fillDatalist();
+
+  $('title').textContent = `${data.team.team_name} — your three startup preferences`;
+  $('teamInfo').textContent =
+    `TA POC: ${data.team.ta_poc} · Coordinator: ${data.team.coordinator_name} (${data.team.coordinator_roll}) · Members: ` +
+    data.team.members.filter((m) => !m.coordinator).map((m) => `${m.name} (${m.roll})`).join(', ');
+  $('form').style.display = '';
+
+  if (data.response) {
+    [1, 2, 3].forEach((n) => {
+      $('p' + n).value = data.response['preference' + n] || '';
+      $('r' + n).value = data.response['reason' + n] || '';
+    });
+    $('save').textContent = 'Update preferences';
+    $('stamp').textContent = `Last updated ${data.response.updated_at} UTC`;
+  }
+})();
+
+let dirty = false;
+['p1','r1','p2','r2','p3','r3'].forEach((id) => {
+  document.addEventListener('input', (e) => { if (e.target.id === id) dirty = true; });
+});
+window.addEventListener('beforeunload', (e) => {
+  if (dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+
+$('save').onclick = async () => {
+  const body = {};
+  [1, 2, 3].forEach((n) => { body['preference' + n] = $('p' + n).value; body['reason' + n] = $('r' + n).value; });
+  $('save').disabled = true;
+  const r = await fetch(`/api/teams/${teamId}/form`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({}));
+  $('save').disabled = false;
+  if (!r.ok) return show(data.error || 'Could not save.', false);
+  $('save').textContent = 'Update preferences';
+  dirty = false;
+  show('Preferences saved. You can come back and edit them any time.', true);
+};
+</script>
+</body>
+</html>

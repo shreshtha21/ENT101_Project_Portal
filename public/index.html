@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teams — ENT101 Startup Preference Portal</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>ENT101 AUT'26 — Project Team Portal</h1>
+  <div class="row" style="margin:0">
+    <span class="who" id="who"></span>
+    <button class="ghost" onclick="location.href='/auth/logout'">Log out</button>
+  </div>
+</header>
+<div class="wrap">
+  <div id="banner"></div>
+  <h2>All teams</h2>
+  <p class="sub">Everyone can browse all 39 teams, their members, and their TA point of contact.
+     Only a team's coordinator can submit that team's startup preferences.</p>
+  <input id="q" placeholder="Search by team number, name, roll number, or TA…">
+  <div id="grid" class="grid"></div>
+</div>
+<script>
+let data = null;
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function matches(t, q) {
+  if (!q) return true;
+  const hay = [t.id, t.team_name, t.ta_poc, t.coordinator_name, t.coordinator_roll,
+    ...t.members.map((m) => m.name + ' ' + m.roll)].join(' ').toLowerCase();
+  return hay.includes(q);
+}
+
+function render() {
+  const q = document.getElementById('q').value.toLowerCase().trim();
+  const list = data.teams.filter((t) => matches(t, q));
+
+  document.getElementById('grid').innerHTML = list.map((t) => `
+    <div class="team ${t.isMyTeam ? 'mine' : ''}">
+      <div class="id">${esc(t.team_name)}
+        ${t.isMyTeam ? '· <span class="pill mine">your team</span>' : ''}
+        ${t.submitted ? '<span class="pill done">submitted</span>' : ''}</div>
+      <div class="ta">TA POC: <b>${esc(t.ta_poc)}</b></div>
+      <ul class="members">
+        ${t.members.map((m) => `<li${m.coordinator ? ' class="coord"' : ''}>
+            ${esc(m.name)} <span class="roll">${esc(m.roll)}</span>
+            ${m.coordinator ? '<span class="tag">coordinator</span>' : ''}
+          </li>`).join('')}
+      </ul>
+      ${t.canSubmit
+        ? `<button onclick="location.href='/form.html?teamId=${t.id}'">${t.submitted ? 'Edit preferences' : 'Submit preferences'}</button>`
+        : `<button class="ghost" disabled title="${t.isMyTeam ? 'Only your team coordinator can submit' : 'View only'}">
+             ${t.isMyTeam ? 'Coordinator submits for your team' : 'View only'}</button>`}
+    </div>`).join('') || '<p class="sub">No teams match that search.</p>';
+}
+
+(async () => {
+  const meR = await fetch('/auth/me');
+  if (!meR.ok) return location.href = '/login.html';
+  const me = await meR.json();
+  document.getElementById('who').textContent = `${me.name} · ${me.roll}`;
+
+  data = await (await fetch('/api/teams')).json();
+  const mine = data.teams.find((t) => t.isMyTeam);
+  document.getElementById('banner').innerHTML = me.isCoordinator
+    ? `<div class="note ok">You are the coordinator for ${esc(mine.team_name)} — you submit its three startup preferences.
+       <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'Edit them' : 'Submit them now'} &rarr;</a></div>`
+    : `<div class="note">You are on ${esc(mine.team_name)}. Your coordinator,
+       <b>${esc(mine.coordinator_name)}</b>, submits the team's three startup preferences.</div>`;
+  render();
+})();
+document.getElementById('q').addEventListener('input', render);
+</script>
+</body>
+</html>

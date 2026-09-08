@@ -1,0 +1,109 @@
+const express = require('express');
+const crypto = require('crypto');
+const db = require('../db');
+const requireAdmin = require('../middleware/requireAdmin');
+
+const router = express.Router();
+
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+router.post('/login', (req, res) => {
+  const { username, password } = req.body || {};
+  const okUser = safeEqual(username || '', process.env.ADMIN_USERNAME || '');
+  const okPass = safeEqual(password || '', process.env.ADMIN_PASSWORD || '');
+  if (!okUser || !okPass) return res.status(401).json({ error: 'Invalid credentials.' });
+
+  req.session.regenerate((err) => {
+    if (err) return res.status(500).json({ error: 'Session error' });
+    req.session.role = 'admin';
+    req.session.email = 'admin';
+    req.session.save(() => res.json({ ok: true, redirect: '/admin.html' }));
+  });
+});
+
+function allRows() {
+  const members = {};
+  for (const m of db.prepare('SELECT team_id, name, roll, is_coordinator FROM students ORDER BY team_id, slot').all()) {
+    (members[m.team_id] ||= []).push({ name: m.name, roll: m.roll, coordinator: !!m.is_coordinator });
+  }
+
+  return db.prepare(`
+    SELECT t.id AS team_id, t.team_name, t.ta_poc,
+           t.coordinator_name, t.coordinator_roll, t.coordinator_email,
+           r.preferences_json, r.submitted_by_roll, r.submitted_at, r.updated_at
+    FROM teams t LEFT JOIN responses r ON r.team_id = t.id
+    ORDER BY t.id
+  `).all().map((t) => {
+    const p = t.preferences_json ? JSON.parse(t.preferences_json) : {};
+    return {
+      team_id: t.team_id,
+      team_name: t.team_name,
+      ta_poc: t.ta_poc,
+      coordinator_name: t.coordinator_name,
+      coordinator_roll: t.coordinator_roll,
+      coordinator_email: t.coordinator_email,
+      members: members[t.team_id] || [],
+      submitted: !!t.submitted_at,
+      submitted_by_roll: t.submitted_by_roll || '',
+      preference1: p.preference1 || '', reason1: p.reason1 || '',
+      preference2: p.preference2 || '', reason2: p.reason2 || '',
+      preference3: p.preference3 || '', reason3: p.reason3 || '',
+      submitted_at: t.submitted_at || '',
+      updated_at: t.updated_at || '',
+    };
+  });
+}
+
+// Assign / change a team's TA POC.
+router.post('/api/teams/:id/ta', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const ta = String(req.body.ta_poc == null ? '' : req.body.ta_poc).replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid team id' });
+  const r = db.prepare('UPDATE teams SET ta_poc = ? WHERE id = ?').run(ta || 'Not assigned', id);
+  if (!r.changes) return res.status(404).json({ error: 'Team not found' });
+  res.json({ ok: true, ta_poc: ta || 'Not assigned' });
+});
+
+router.get('/api/responses', requireAdmin, (req, res) => {
+  const rows = allRows();
+  res.json({
+    total: rows.length,
+    submitted: rows.filter((r) => r.submitted).length,
+    students: db.prepare('SELECT COUNT(*) c FROM students').get().c,
+    taAssigned: rows.filter((r) => r.ta_poc && r.ta_poc !== 'Not assigned').length,
+    rows,
+  });
+});
+
+router.get('/api/export.csv', requireAdmin, (req, res) => {
+  const q = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+  const header = [
+    'Team ID', 'Team Name', 'TA POC', 'Coordinator Name', 'Coordinator Roll', 'Coordinator Email',
+    'Members', 'Submitted', 'Preference 1', 'Reason 1', 'Preference 2', 'Reason 2',
+    'Preference 3', 'Reason 3', 'Submitted By', 'Submitted At (UTC)', 'Updated At (UTC)',
+  ];
+  const lines = [header.map(q).join(',')];
+  for (const r of allRows()) {
+    lines.push([
+      r.team_id, r.team_name, r.ta_poc, r.coordinator_name, r.coordinator_roll, r.coordinator_email,
+      r.members.map((m) => `${m.name} (${m.roll})${m.coordinator ? ' [coordinator]' : ''}`).join('; '),
+      r.submitted ? 'Yes' : 'No',
+      r.preference1, r.reason1, r.preference2, r.reason2, r.preference3, r.reason3,
+      r.submitted_by_roll, r.submitted_at, r.updated_at,
+    ].map(q).join(','));
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="ent101-startup-preferences.csv"');
+  res.send('﻿' + lines.join('\r\n'));
+});
+
+router.get('/logout', (req, res) => {
+  req.session.destroy(() => res.redirect('/admin-login.html'));
+});
+
+module.exports = router;
