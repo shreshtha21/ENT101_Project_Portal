@@ -26,19 +26,22 @@ router.post('/login', (req, res) => {
   });
 });
 
-function allRows() {
+async function allRows() {
+  const membersRes = await db.query('SELECT team_id, name, roll, is_coordinator FROM students ORDER BY team_id, slot');
   const members = {};
-  for (const m of db.prepare('SELECT team_id, name, roll, is_coordinator FROM students ORDER BY team_id, slot').all()) {
+  for (const m of membersRes.rows) {
     (members[m.team_id] ||= []).push({ name: m.name, roll: m.roll, coordinator: !!m.is_coordinator });
   }
 
-  return db.prepare(`
+  const teamsRes = await db.query(`
     SELECT t.id AS team_id, t.team_name, t.ta_poc,
            t.coordinator_name, t.coordinator_roll, t.coordinator_email,
            r.preferences_json, r.submitted_by_roll, r.submitted_at, r.updated_at
     FROM teams t LEFT JOIN responses r ON r.team_id = t.id
     ORDER BY t.id
-  `).all().map((t) => {
+  `);
+
+  return teamsRes.rows.map((t) => {
     const p = t.preferences_json ? JSON.parse(t.preferences_json) : {};
     return {
       team_id: t.team_id,
@@ -60,27 +63,29 @@ function allRows() {
 }
 
 // Assign / change a team's TA POC.
-router.post('/api/teams/:id/ta', requireAdmin, (req, res) => {
+router.post('/api/teams/:id/ta', requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const ta = String(req.body.ta_poc == null ? '' : req.body.ta_poc).replace(/\s+/g, ' ').trim().slice(0, 120);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid team id' });
-  const r = db.prepare('UPDATE teams SET ta_poc = ? WHERE id = ?').run(ta || 'Not assigned', id);
-  if (!r.changes) return res.status(404).json({ error: 'Team not found' });
+  const r = await db.query('UPDATE teams SET ta_poc = $1 WHERE id = $2', [ta || 'Not assigned', id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Team not found' });
   res.json({ ok: true, ta_poc: ta || 'Not assigned' });
 });
 
-router.get('/api/responses', requireAdmin, (req, res) => {
-  const rows = allRows();
+router.get('/api/responses', requireAdmin, async (req, res) => {
+  const rows = await allRows();
+  const countRes = await db.query('SELECT COUNT(*)::int AS c FROM students');
+  const studentCount = countRes.rows[0]?.c || 0;
   res.json({
     total: rows.length,
     submitted: rows.filter((r) => r.submitted).length,
-    students: db.prepare('SELECT COUNT(*) c FROM students').get().c,
+    students: studentCount,
     taAssigned: rows.filter((r) => r.ta_poc && r.ta_poc !== 'Not assigned').length,
     rows,
   });
 });
 
-router.get('/api/export.csv', requireAdmin, (req, res) => {
+router.get('/api/export.csv', requireAdmin, async (req, res) => {
   const q = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
   const header = [
     'Team ID', 'Team Name', 'TA POC', 'Coordinator Name', 'Coordinator Roll', 'Coordinator Email',
@@ -88,7 +93,8 @@ router.get('/api/export.csv', requireAdmin, (req, res) => {
     'Preference 3', 'Reason 3', 'Submitted By', 'Submitted At (UTC)', 'Updated At (UTC)',
   ];
   const lines = [header.map(q).join(',')];
-  for (const r of allRows()) {
+  const rows = await allRows();
+  for (const r of rows) {
     lines.push([
       r.team_id, r.team_name, r.ta_poc, r.coordinator_name, r.coordinator_roll, r.coordinator_email,
       r.members.map((m) => `${m.name} (${m.roll})${m.coordinator ? ' [coordinator]' : ''}`).join('; '),
@@ -99,7 +105,7 @@ router.get('/api/export.csv', requireAdmin, (req, res) => {
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="ent101-startup-preferences.csv"');
-  res.send('﻿' + lines.join('\r\n'));
+  res.send('\uFEFF' + lines.join('\r\n'));
 });
 
 router.get('/logout', (req, res) => {

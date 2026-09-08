@@ -2,7 +2,7 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const session = require('express-session');
-const SqliteStore = require('./sessionStore');
+const sessionStore = require('./sessionStore');
 
 const db = require('./db');
 const authRoutes = require('./routes/auth');
@@ -20,7 +20,7 @@ if (!process.env.SESSION_SECRET) {
 }
 
 app.use(session({
-  store: new SqliteStore(),
+  store: sessionStore,
   secret: process.env.SESSION_SECRET || 'insecure-dev-secret',
   resave: false,
   saveUninitialized: false,
@@ -31,6 +31,11 @@ app.use(session({
     maxAge: 1000 * 60 * 60 * 8,
   },
 }));
+
+// Health check endpoint for Render / monitoring
+app.get('/healthz', (req, res) => {
+  res.status(200).send('OK');
+});
 
 // Gate the HTML pages before static serving.
 app.get(['/', '/index.html', '/form.html'], (req, res, next) => {
@@ -56,8 +61,18 @@ app.use((err, req, res, next) => {
 });
 
 const port = parseInt(process.env.PORT || '3000', 10);
-app.listen(port, () => {
-  const n = db.prepare('SELECT COUNT(*) c FROM teams').get().c;
-  console.log(`ENT101 portal running at http://localhost:${port}  (${n} teams seeded)`);
-  if (n === 0) console.log('No teams found — run: npm run seed');
-});
+
+(async () => {
+  try {
+    await db.initDb();
+    app.listen(port, '0.0.0.0', async () => {
+      const res = await db.query('SELECT COUNT(*)::int AS c FROM teams');
+      const n = res.rows[0]?.c || 0;
+      console.log(`ENT101 portal running at http://0.0.0.0:${port}  (${n} teams seeded)`);
+      if (n === 0) console.log('No teams found — run: npm run seed');
+    });
+  } catch (err) {
+    console.error('Failed to initialize database or start server:', err);
+    process.exit(1);
+  }
+})();

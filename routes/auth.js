@@ -19,35 +19,40 @@ router.post('/request-otp', async (req, res) => {
   }
 
   // Any of the 195 students may log in — not just coordinators.
-  const student = db.prepare('SELECT id FROM students WHERE lower(email) = ?').get(email);
+  const studentRes = await db.query('SELECT id FROM students WHERE lower(email) = $1', [email]);
+  const student = studentRes.rows[0];
   if (!student) {
     return res.status(403).json({ error: 'This email is not on the ENT101 AUT\'26 class list.' });
   }
 
-  const { c } = db.prepare(
-    `SELECT COUNT(*) c FROM otp_requests
-     WHERE email = ? AND requested_at > datetime('now', ?)`
-  ).get(email, `-${RATE_WINDOW_MIN} minutes`);
+  const reqCountRes = await db.query(
+    `SELECT COUNT(*)::int AS c FROM otp_requests
+     WHERE email = $1 AND requested_at > NOW() - INTERVAL '15 minutes'`,
+    [email]
+  );
+  const c = reqCountRes.rows[0]?.c || 0;
   if (c >= RATE_LIMIT) {
     return res.status(429).json({ error: `Too many code requests. Please wait ${RATE_WINDOW_MIN} minutes and try again.` });
   }
 
   const otp = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-  db.prepare('INSERT INTO otp_requests (email) VALUES (?)').run(email);
-  db.prepare(`INSERT INTO otps (email, otp_hash, expires_at) VALUES (?, ?, datetime('now', ?))`)
-    .run(email, bcrypt.hashSync(otp, 10), `+${OTP_TTL_MIN} minutes`);
+  await db.query('INSERT INTO otp_requests (email) VALUES ($1)', [email]);
+  await db.query(
+    `INSERT INTO otps (email, otp_hash, expires_at) VALUES ($1, $2, NOW() + INTERVAL '10 minutes')`,
+    [email, bcrypt.hashSync(otp, 10)]
+  );
 
   try {
     await sendOtp(email, otp);
   } catch (err) {
-    console.error('SMTP send failed:', err.message);
+    console.error('OTP send failed:', err.message);
     return res.status(500).json({ error: 'Could not send the email. Please try again shortly.' });
   }
 
   res.json({ ok: true, message: `A 6-digit code was sent to ${email}. It expires in ${OTP_TTL_MIN} minutes.` });
 });
 
-router.post('/verify-otp', (req, res) => {
+router.post('/verify-otp', async (req, res) => {
   const email = String(req.body.email || '').toLowerCase().trim();
   const otp = String(req.body.otp || '').trim();
 
@@ -55,17 +60,19 @@ router.post('/verify-otp', (req, res) => {
     return res.status(401).json({ error: 'Invalid or expired code.' });
   }
 
-  const row = db.prepare(
+  const rowRes = await db.query(
     `SELECT id, otp_hash FROM otps
-     WHERE email = ? AND used = 0 AND expires_at > datetime('now')
-     ORDER BY id DESC LIMIT 1`
-  ).get(email);
+     WHERE email = $1 AND used = 0 AND expires_at > NOW()
+     ORDER BY id DESC LIMIT 1`,
+    [email]
+  );
+  const row = rowRes.rows[0];
 
   if (!row || !bcrypt.compareSync(otp, row.otp_hash)) {
     return res.status(401).json({ error: 'Invalid or expired code.' });
   }
 
-  db.prepare('UPDATE otps SET used = 1 WHERE email = ?').run(email);
+  await db.query('UPDATE otps SET used = 1 WHERE email = $1', [email]);
 
   req.session.regenerate((err) => {
     if (err) return res.status(500).json({ error: 'Session error' });
@@ -75,11 +82,13 @@ router.post('/verify-otp', (req, res) => {
   });
 });
 
-router.get('/me', (req, res) => {
+router.get('/me', async (req, res) => {
   if (!req.session || req.session.role !== 'student') return res.status(401).json({ error: 'Not authenticated' });
-  const s = db.prepare(
-    'SELECT name, roll, team_id, is_coordinator FROM students WHERE lower(email) = ?'
-  ).get(req.session.email);
+  const sRes = await db.query(
+    'SELECT name, roll, team_id, is_coordinator FROM students WHERE lower(email) = $1',
+    [String(req.session.email).toLowerCase()]
+  );
+  const s = sRes.rows[0];
   if (!s) return res.status(403).json({ error: 'Not on the class list.' });
   res.json({
     email: req.session.email,

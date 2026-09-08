@@ -4,28 +4,32 @@ All **195 students** sign in with an emailed one-time code and can browse all 39
 their members, and each team's TA point of contact. Within each team, **only the designated
 coordinator** can submit that team's **three startup preferences**.
 
+## Architecture
+
+- **Runtime**: Node.js + Express
+- **Database**: PostgreSQL (Neon Free / local PostgreSQL)
+- **Session Store**: `connect-pg-simple` (PostgreSQL)
+- **Email Delivery**: Brevo HTTPS Transactional Email API (`POST https://api.brevo.com/v3/smtp/email`)
+- **Deployment Target**: Render Free Web Service (stateless, no persistent disk required)
+
 ## Setup
 
 1. `npm install`
-2. `cp .env.example .env` and fill in the values (see below).
-3. `npm run seed` — loads the 39 teams from the CSV (idempotent, safe to re-run).
+2. `cp .env.example .env` and fill in `DATABASE_URL` and `BREVO_API_KEY`.
+3. `npm run seed` — creates database schema if missing and seeds the 39 teams from CSV (idempotent).
 4. `npm start` — http://localhost:3000
 
-Requires **Node 22.5+** (uses the built-in `node:sqlite`; no native build step).
-
-## .env
+## Environment Variables
 
 | Variable | Notes |
 |---|---|
-| `SMTP_HOST` / `SMTP_PORT` | `smtp.gmail.com` / `587` |
-| `SMTP_USER` / `SMTP_PASS` | Gmail address + 16-char **App Password** (not the account password) |
-| `SMTP_FROM` | e.g. `ENT101 Portal <sender@gmail.com>` |
-| `SESSION_SECRET` | long random string — `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | admin console credentials |
-| `CSV_PATH` | path to the teams CSV (seeding only) |
-| `DEV_OTP_CONSOLE` | `1` prints OTPs to the terminal instead of emailing — **local testing only** |
-
-Gmail App Password: Google Account → Security → 2-Step Verification → App passwords.
+| `DATABASE_URL` | PostgreSQL connection URL (e.g., `postgres://user:pass@ep-xyz.neon.tech/neondb?sslmode=require`) |
+| `BREVO_API_KEY` | Brevo HTTPS API key (`xkeysib-...`) |
+| `BREVO_SENDER_EMAIL` | Verified sender email address (e.g. `ent101.portal@gmail.com`) |
+| `SESSION_SECRET` | Long random string for session encryption |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Admin console credentials |
+| `CSV_PATH` | Path to the teams CSV (seeding only) |
+| `DEV_OTP_CONSOLE` | `1` prints OTPs to terminal instead of calling Brevo API — **local testing only** |
 
 ## Pages
 
@@ -35,6 +39,7 @@ Gmail App Password: Google Account → Security → 2-Step Verification → App 
 | `/index.html` | all 39 teams with members + TA POC; submit button only for your own team, only if you're its coordinator |
 | `/form.html?teamId=N` | the three-preference form — coordinators only (editable after submission) |
 | `/admin-login.html` → `/admin.html` | response table, live counts, CSV export |
+| `/healthz` | health check returning HTTP 200 OK |
 
 ## Security model
 
@@ -46,20 +51,11 @@ Gmail App Password: Google Account → Security → 2-Step Verification → App 
   both GET and POST. A client-supplied `teamId`, email, or role is never trusted.
 - The `canSubmit` flag the UI uses to show/hide the button is computed by the server and
   is decoration only — the API enforces the rule independently.
-- A partial unique index guarantees at most one coordinator per team at the DB level.
+- A partial unique index (`WHERE is_coordinator = 1`) guarantees at most one coordinator per team at the DB level.
 - Admin is a separate role; a student session gets 403 on admin routes and an admin
   session gets 401 on student routes. No escalation path either way.
-- Sessions are httpOnly + sameSite=lax, stored server-side in SQLite. Set `NODE_ENV=production`
+- Sessions are httpOnly + sameSite=lax, stored server-side in PostgreSQL. Set `NODE_ENV=production`
   behind HTTPS to add the `secure` flag.
-
-## Optional: curated startup list
-
-`startups.json` is an empty array, so the form takes free text. Put startup names in it
-to turn the three fields into autocomplete inputs:
-
-```json
-["Zerodha", "Zepto", "Ather Energy", "Razorpay"]
-```
 
 ## TA POC
 
@@ -67,11 +63,10 @@ Every team starts as **"Not assigned"**. In the admin console, type a TA name in
 column and press Enter. Assignments survive a re-seed (`npm run seed` refreshes team and
 student data but never overwrites `ta_poc`).
 
-## Data
-
-One SQLite file: `data/portal.db` (git-ignored).
+## Data Schema
 
 - `teams` — 39 rows: team name, TA POC, coordinator details
 - `students` — 195 rows: name, roll, derived IITB email, team, `is_coordinator`
 - `responses` — one row per team (`UNIQUE(team_id)`), holding the three ranked preferences,
   who submitted them, and both timestamps. Editing updates the row; it never duplicates.
+- `sessions` — PostgreSQL session store table managed by `connect-pg-simple`.

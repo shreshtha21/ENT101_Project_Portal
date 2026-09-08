@@ -2,20 +2,22 @@
 // Run with the server up on :3000 and DEV_OTP_CONSOLE=1 (OTPs are read from the DB).
 const { test, expect } = require('@playwright/test');
 const path = require('path');
-const bcrypt = require(path.join(__dirname, '..', 'node_modules', 'bcryptjs'));
-const db = require(path.join(__dirname, '..', 'db'));
+const bcrypt = require('bcryptjs');
+const db = require('../db');
 
 const COORD = { email: '26b1075@iitb.ac.in', name: 'Shreeja Hemant Soyantar', roll: '26B1075' };
 const MEMBER = { email: '26b0421@iitb.ac.in', name: 'Yashas Agrawal', roll: '26B0421' };
 const OTHER_COORD = { email: '26b3004@iitb.ac.in' }; // Team 2
 
 // Plant a known OTP directly so the test never depends on reading server stdout.
-function plantOtp(email) {
+async function plantOtp(email) {
   const otp = '424242';
-  db.prepare('UPDATE otps SET used = 1 WHERE email = ?').run(email);
-  db.prepare(`INSERT INTO otps (email, otp_hash, expires_at) VALUES (?, ?, datetime('now','+10 minutes'))`)
-    .run(email, bcrypt.hashSync(otp, 10));
-  db.prepare('DELETE FROM otp_requests WHERE email = ?').run(email); // keep rate limit out of the way
+  await db.query('UPDATE otps SET used = 1 WHERE email = $1', [email]);
+  await db.query(
+    `INSERT INTO otps (email, otp_hash, expires_at) VALUES ($1, $2, NOW() + INTERVAL '10 minutes')`,
+    [email, bcrypt.hashSync(otp, 10)]
+  );
+  await db.query('DELETE FROM otp_requests WHERE email = $1', [email]); // keep rate limit out of the way
   return otp;
 }
 
@@ -24,7 +26,7 @@ async function login(page, email) {
   await page.fill('#email', email);
   await page.click('#sendBtn');
   await expect(page.locator('#step2')).toBeVisible();
-  const otp = plantOtp(email); // planted after send, so it is the newest unused row
+  const otp = await plantOtp(email); // planted after send, so it is the newest unused row
   await page.fill('#otp', otp);
   await page.click('#verifyBtn');
   await page.waitForURL('**/index.html');
@@ -35,9 +37,9 @@ test.beforeEach(async ({ page }) => {
   page.on('dialog', (d) => d.accept());
 });
 
-test.beforeEach(() => {
-  db.prepare('DELETE FROM responses').run();
-  db.prepare('DELETE FROM sessions').run();
+test.beforeEach(async () => {
+  await db.query('DELETE FROM responses');
+  await db.query('DELETE FROM sessions');
 });
 
 test('unauthenticated pages redirect to login', async ({ page }) => {
@@ -64,7 +66,7 @@ test('non-IITB and non-class emails are rejected server-side', async ({ page }) 
 test('wrong OTP is refused', async ({ page }) => {
   await page.goto('/login.html');
   await page.fill('#email', COORD.email);
-  plantOtp(COORD.email);
+  await plantOtp(COORD.email);
   await page.click('#sendBtn');
   await page.fill('#otp', '000000');
   await page.click('#verifyBtn');
@@ -115,7 +117,8 @@ test('non-coordinator gets view-only and is blocked from the form', async ({ pag
     body: JSON.stringify({ preference1: 'X', preference2: 'Y', preference3: 'Z' }),
   })).status);
   expect(status).toBe(403);
-  expect(db.prepare('SELECT COUNT(*) c FROM responses').get().c).toBe(0);
+  const res = await db.query('SELECT COUNT(*)::int c FROM responses');
+  expect(res.rows[0].c).toBe(0);
 });
 
 test('coordinator submits three preferences, stored against the team', async ({ page }) => {
@@ -134,7 +137,8 @@ test('coordinator submits three preferences, stored against the team', async ({ 
   await page.click('#save');
   await expect(page.locator('#msg')).toContainText('Preferences saved');
 
-  const row = db.prepare('SELECT * FROM responses').get();
+  const res = await db.query('SELECT * FROM responses');
+  const row = res.rows[0];
   expect(row.team_id).toBe(1);
   expect(row.submitted_by_roll).toBe(COORD.roll);
   const p = JSON.parse(row.preferences_json);
@@ -157,8 +161,10 @@ test('editing updates the same row instead of duplicating', async ({ page }) => 
   await page.click('#save');
   await expect(page.locator('#msg')).toContainText('saved');
 
-  expect(db.prepare('SELECT COUNT(*) c FROM responses').get().c).toBe(1);
-  expect(JSON.parse(db.prepare('SELECT preferences_json p FROM responses').get().p).preference1).toBe('Razorpay');
+  const cRes = await db.query('SELECT COUNT(*)::int c FROM responses');
+  expect(cRes.rows[0].c).toBe(1);
+  const pRes = await db.query('SELECT preferences_json p FROM responses');
+  expect(JSON.parse(pRes.rows[0].p).preference1).toBe('Razorpay');
 });
 
 test('form rejects blanks and duplicate startups', async ({ page }) => {
@@ -172,7 +178,9 @@ test('form rejects blanks and duplicate startups', async ({ page }) => {
   await page.fill('#p2', 'zerodha');
   await page.click('#save');
   await expect(page.locator('#msg')).toContainText('must be different');
-  expect(db.prepare('SELECT COUNT(*) c FROM responses').get().c).toBe(0);
+
+  const cRes = await db.query('SELECT COUNT(*)::int c FROM responses');
+  expect(cRes.rows[0].c).toBe(0);
 });
 
 test('coordinator cannot touch another team', async ({ page }) => {
@@ -224,7 +232,7 @@ test('admin sees responses, assigns a TA POC, exports CSV', async ({ page }) => 
   const ta = page.locator('.ta-input').first();
   await ta.fill('Rahul Verma');
   await ta.press('Enter');
-  await expect.poll(() => db.prepare('SELECT ta_poc FROM teams WHERE id = 1').get().ta_poc)
+  await expect.poll(async () => (await db.query('SELECT ta_poc FROM teams WHERE id = 1')).rows[0]?.ta_poc)
     .toBe('Rahul Verma');
 
   const download = await Promise.race([
@@ -233,17 +241,17 @@ test('admin sees responses, assigns a TA POC, exports CSV', async ({ page }) => 
   ]);
   expect(download.suggestedFilename()).toBe('ent101-startup-preferences.csv');
 
-  db.prepare("UPDATE teams SET ta_poc = 'Not assigned' WHERE id = 1").run();
+  await db.query("UPDATE teams SET ta_poc = 'Not assigned' WHERE id = 1");
 });
 
 test('assigned TA POC becomes visible to students', async ({ page }) => {
-  db.prepare("UPDATE teams SET ta_poc = 'Rahul Verma' WHERE id = 12").run();
+  await db.query("UPDATE teams SET ta_poc = 'Rahul Verma' WHERE id = 12");
   await login(page, MEMBER.email);
   await page.fill('#q', 'Rahul Verma');
   await expect(page.locator('.team')).toHaveCount(1);
   await expect(page.locator('.team').first()).toContainText('Team 12');
   await expect(page.locator('.team').first()).toContainText('Rahul Verma');
-  db.prepare("UPDATE teams SET ta_poc = 'Not assigned' WHERE id = 12").run();
+  await db.query("UPDATE teams SET ta_poc = 'Not assigned' WHERE id = 12");
 });
 
 test('logout ends the session', async ({ page }) => {
@@ -261,6 +269,6 @@ test('a second coordinator submits independently', async ({ page }) => {
   await page.fill('#p1', 'Meesho'); await page.fill('#p2', 'Groww'); await page.fill('#p3', 'CRED');
   await page.click('#save');
   await expect(page.locator('#msg')).toContainText('saved');
-  const rows = db.prepare('SELECT team_id FROM responses ORDER BY team_id').all();
-  expect(rows.map((r) => r.team_id)).toEqual([2]);
+  const res = await db.query('SELECT team_id FROM responses ORDER BY team_id');
+  expect(res.rows.map((r) => r.team_id)).toEqual([2]);
 });
