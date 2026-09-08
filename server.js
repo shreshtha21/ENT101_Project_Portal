@@ -32,7 +32,7 @@ app.use(session({
   },
 }));
 
-// Health check endpoint for Render / monitoring
+// GET /healthz returns HTTP 200 OK immediately for Render health checks
 app.get('/healthz', (req, res) => {
   res.status(200).send('OK');
 });
@@ -60,19 +60,17 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-const port = parseInt(process.env.PORT || '3000', 10);
+const PORT = process.env.PORT || 3000;
 
-(async () => {
+app.listen(PORT, '0.0.0.0', async () => {
+  console.log(`ENT101 portal running at http://0.0.0.0:${PORT}`);
   try {
     await db.initDb();
-    app.listen(port, '0.0.0.0', async () => {
-      const res = await db.query('SELECT COUNT(*)::int AS c FROM teams');
-      const n = res.rows[0]?.c || 0;
-      console.log(`ENT101 portal running at http://0.0.0.0:${port}  (${n} teams seeded)`);
-      if (n === 0) console.log('No teams found — run: npm run seed');
-    });
+    const res = await db.query('SELECT COUNT(*)::int AS c FROM teams');
+    const n = res.rows[0]?.c || 0;
+    console.log(`Database connected cleanly (${n} teams seeded)`);
+    if (n === 0) console.log('No teams found — run: npm run seed');
   } catch (err) {
-    console.error('Failed to initialize database or start server:', err);
-    process.exit(1);
+    console.error('Database initialization warning:', err.message);
   }
-})();
+});
