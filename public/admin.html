@@ -10,33 +10,65 @@
 <header class="bar">
   <h1>ENT101 AUT'26 — Admin</h1>
   <div class="row" style="margin:0">
-    <button onclick="location.href='/admin/api/export.csv'">Export CSV</button>
+    <button id="export">Export CSV</button>
     <button class="ghost" onclick="location.href='/admin/logout'">Log out</button>
   </div>
 </header>
 <div class="wrap">
-  <h2>Startup preference responses</h2>
-  <div class="stats" id="stats"></div>
-  <p class="sub" style="margin-top:16px">Type a name in the TA POC column and press Enter to assign it. Default is “Not assigned”.</p>
-  <div class="row"><input id="q" placeholder="Search team, coordinator, TA, or startup…" style="max-width:340px"></div>
-  <div class="tablewrap"><table id="tbl"></table></div>
+  <div class="tabs">
+    <button id="tab-responses" class="on" data-tab="responses">Responses</button>
+    <button id="tab-students" data-tab="students">Students</button>
+  </div>
+
+  <section id="pane-responses">
+    <h2>Startup preference responses</h2>
+    <div class="stats" id="stats"></div>
+    <p class="sub" style="margin-top:16px">Type a name in the TA POC column and press Enter to assign it. Default is “Not assigned”.</p>
+    <div class="row"><input id="q" placeholder="Search team, coordinator, TA, or startup…" style="max-width:340px"></div>
+    <div class="tablewrap"><table id="tbl"></table></div>
+  </section>
+
+  <section id="pane-students" hidden>
+    <h2>Students</h2>
+    <p class="sub">All 195 students — coordinators and team members alike. Use “View as” to see the
+       portal exactly as that student sees it.</p>
+    <div class="stats" id="sstats"></div>
+    <div class="row">
+      <input id="sq" placeholder="Search name, roll, email, phone, team, or TA…" style="max-width:340px">
+      <select id="srole" style="max-width:190px">
+        <option value="">All roles</option>
+        <option value="coordinator">Coordinators only</option>
+        <option value="member">Team members only</option>
+      </select>
+    </div>
+    <div class="tablewrap"><table id="stbl"></table></div>
+  </section>
 </div>
 <script>
 let rows = [];
+let students = [];
+let tab = 'responses';
+
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+/* ---------------- Responses tab ---------------- */
 
 function render() {
   const q = document.getElementById('q').value.toLowerCase().trim();
   const list = rows.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
   document.getElementById('tbl').innerHTML = `
-    <thead><tr><th>Team</th><th>TA POC</th><th>Coordinator</th><th>Status</th>
+    <thead><tr><th>Team</th><th>TA POC</th><th>Coordinator</th><th>Phone</th><th>Status</th>
       <th>Pref 1</th><th>Pref 2</th><th>Pref 3</th><th>Updated (UTC)</th></tr></thead>
     <tbody>${list.map((r) => `
       <tr>
         <td><b>${esc(r.team_name)}</b><br><span class="who">${r.members.length} students</span></td>
         <td><input class="ta-input" data-team="${r.team_id}" value="${esc(r.ta_poc)}"
               title="Type a TA name and press Enter to assign"></td>
-        <td>${esc(r.coordinator_name)}<br><span class="who">${esc(r.coordinator_roll)}</span></td>
+        <td>${esc(r.coordinator_name)}<br><span class="who">${esc(r.coordinator_roll)}</span>
+            <br><button class="linkish" data-view="${esc(r.coordinator_roll)}">View as coordinator</button></td>
+        <td>${r.coordinator_phone
+              ? esc(r.coordinator_phone)
+              : '<span class="pill warn">not given</span>'}</td>
         <td>${r.submitted ? '<span class="pill done">submitted</span>' : '<span class="pill">pending</span>'}</td>
         <td>${esc(r.preference1)}${r.reason1 ? `<br><span class="who">${esc(r.reason1)}</span>` : ''}</td>
         <td>${esc(r.preference2)}${r.reason2 ? `<br><span class="who">${esc(r.reason2)}</span>` : ''}</td>
@@ -62,6 +94,81 @@ function render() {
   });
 }
 
+/* ---------------- Students tab ---------------- */
+
+function renderStudents() {
+  const q = document.getElementById('sq').value.toLowerCase().trim();
+  const role = document.getElementById('srole').value;
+  const list = students.filter((s) => {
+    if (role && s.role !== role) return false;
+    if (!q) return true;
+    return [s.name, s.roll, s.email, s.phone, s.team_name, s.ta_poc].join(' ').toLowerCase().includes(q);
+  });
+
+  document.getElementById('stbl').innerHTML = `
+    <thead><tr><th>Name</th><th>Roll</th><th>Email</th><th>Team</th><th>Role</th>
+      <th>Phone</th><th>TA POC</th><th>Team status</th><th></th></tr></thead>
+    <tbody>${list.map((s) => `
+      <tr>
+        <td><b>${esc(s.name)}</b></td>
+        <td>${esc(s.roll)}</td>
+        <td>${esc(s.email)}</td>
+        <td>${esc(s.team_name)}</td>
+        <td>${s.role === 'coordinator'
+              ? '<span class="pill coord">coordinator</span>'
+              : '<span class="pill">member</span>'}</td>
+        <td>${s.role === 'coordinator'
+              ? (s.phone ? esc(s.phone) : '<span class="pill warn">not given</span>')
+              : '<span class="who">—</span>'}</td>
+        <td>${esc(s.ta_poc)}</td>
+        <td>${s.team_submitted ? '<span class="pill done">submitted</span>' : '<span class="pill">pending</span>'}</td>
+        <td><button class="linkish" data-view="${esc(s.roll)}">View as student</button></td>
+      </tr>`).join('')}</tbody>`;
+
+  if (!list.length) {
+    document.getElementById('stbl').innerHTML =
+      '<tbody><tr><td class="sub">No students match that search.</td></tr></tbody>';
+  }
+}
+
+/* ---------------- Tabs, preview, loading ---------------- */
+
+function showTab(name) {
+  tab = name;
+  document.getElementById('pane-responses').hidden = name !== 'responses';
+  document.getElementById('pane-students').hidden = name !== 'students';
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  document.getElementById('export').textContent = name === 'students' ? 'Export students CSV' : 'Export CSV';
+  if (name === 'students' && !students.length) loadStudents();
+}
+
+document.querySelectorAll('.tabs button').forEach((b) => {
+  b.addEventListener('click', () => showTab(b.dataset.tab));
+});
+
+document.getElementById('export').addEventListener('click', () => {
+  location.href = tab === 'students' ? '/admin/api/students.csv' : '/admin/api/export.csv';
+});
+
+// One delegated handler covers the "View as" buttons in both tables.
+document.addEventListener('click', (e) => {
+  const roll = e.target && e.target.dataset && e.target.dataset.view;
+  if (roll) window.open(`/admin-preview.html?roll=${encodeURIComponent(roll)}`, '_blank');
+});
+
+async function loadStudents() {
+  const r = await fetch('/admin/api/students');
+  if (!r.ok) return location.href = '/admin-login.html';
+  const d = await r.json();
+  students = d.students;
+  document.getElementById('sstats').innerHTML = `
+    <div class="stat"><b>${d.total}</b><span>students</span></div>
+    <div class="stat"><b>${d.coordinators}</b><span>coordinators</span></div>
+    <div class="stat"><b>${d.members}</b><span>team members</span></div>
+    <div class="stat"><b>${d.withPhone}</b><span>phone numbers on file</span></div>`;
+  renderStudents();
+}
+
 (async () => {
   const r = await fetch('/admin/api/responses');
   if (!r.ok) return location.href = '/admin-login.html';
@@ -72,10 +179,14 @@ function render() {
     <div class="stat"><b>${d.submitted}</b><span>submitted</span></div>
     <div class="stat"><b>${d.total - d.submitted}</b><span>pending</span></div>
     <div class="stat"><b>${d.students}</b><span>students</span></div>
-    <div class="stat"><b>${d.taAssigned}</b><span>TA POCs assigned</span></div>`;
+    <div class="stat"><b>${d.taAssigned}</b><span>TA POCs assigned</span></div>
+    <div class="stat"><b>${d.phones}</b><span>coordinator phones</span></div>`;
   render();
 })();
+
 document.getElementById('q').addEventListener('input', render);
+document.getElementById('sq').addEventListener('input', renderStudents);
+document.getElementById('srole').addEventListener('change', renderStudents);
 </script>
 </body>
 </html>

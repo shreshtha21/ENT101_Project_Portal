@@ -43,7 +43,7 @@ app.get(['/', '/index.html', '/form.html'], (req, res, next) => {
   if (req.path === '/') return res.redirect('/index.html');
   next();
 });
-app.get('/admin.html', (req, res, next) => {
+app.get(['/admin.html', '/admin-preview.html'], (req, res, next) => {
   if (!req.session || req.session.role !== 'admin') return res.redirect('/admin-login.html');
   next();
 });

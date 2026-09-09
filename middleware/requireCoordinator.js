@@ -12,7 +12,7 @@ module.exports = async function requireCoordinator(req, res, next) {
     if (!team) return res.status(404).json({ error: 'Team not found' });
 
     const studentRes = await db.query(
-      'SELECT id, name, roll, team_id, is_coordinator FROM students WHERE lower(email) = $1',
+      'SELECT id, name, roll, phone, team_id, is_coordinator FROM students WHERE lower(email) = $1',
       [String(req.session.email || '').toLowerCase().trim()]
     );
     const student = studentRes.rows[0];

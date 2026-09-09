@@ -44,8 +44,12 @@ async function initDb() {
       email          TEXT NOT NULL UNIQUE,
       team_id        INTEGER NOT NULL REFERENCES teams(id),
       is_coordinator INTEGER NOT NULL DEFAULT 0,
-      slot           INTEGER NOT NULL
+      slot           INTEGER NOT NULL,
+      phone          TEXT NOT NULL DEFAULT ''
     );
+
+    -- Added after the first deploy: coordinators must supply a contact number.
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
 
     CREATE INDEX IF NOT EXISTS idx_students_team ON students(team_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_one_coordinator_per_team

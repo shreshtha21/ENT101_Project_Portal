@@ -20,7 +20,15 @@
   <div class="card" id="card">
     <h2 id="title">Loading…</h2>
     <p class="sub" id="teamInfo"></p>
+    <div id="viewOnly" class="note" style="display:none"></div>
     <div id="form" style="display:none">
+      <div class="pref">
+        <h3>Your contact number <span class="req">required</span></h3>
+        <label for="phone">Coordinator phone number (10-digit mobile)</label>
+        <input id="phone" type="tel" inputmode="numeric" maxlength="20"
+               autocomplete="tel" placeholder="9876543210">
+        <p class="hint">The TA POC will use this to reach your team.</p>
+      </div>
       <div class="pref">
         <h3>Preference 1 — first choice</h3>
         <label for="p1">Startup name</label><input id="p1" maxlength="200">
@@ -44,6 +52,7 @@
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const teamId = parseInt(new URLSearchParams(location.search).get('teamId'), 10);
 const msg = $('msg');
 function show(t, ok) { msg.textContent = t; msg.className = 'msg show ' + (ok ? 'ok' : 'err'); }
@@ -73,11 +82,14 @@ function fillDatalist() {
   startups = await (await fetch('/api/startups')).json().catch(() => []);
   fillDatalist();
 
-  $('title').textContent = `${data.team.team_name} — your three startup preferences`;
+  $('title').textContent = data.canEdit
+    ? `${data.team.team_name} — your three startup preferences`
+    : `${data.team.team_name} — your team’s startup preferences`;
   $('teamInfo').textContent =
     `TA POC: ${data.team.ta_poc} · Coordinator: ${data.team.coordinator_name} (${data.team.coordinator_roll}) · Members: ` +
     data.team.members.filter((m) => !m.coordinator).map((m) => `${m.name} (${m.roll})`).join(', ');
   $('form').style.display = '';
+  $('phone').value = data.coordinatorPhone || '';
 
   if (data.response) {
     [1, 2, 3].forEach((n) => {
@@ -87,26 +99,59 @@ function fillDatalist() {
     $('save').textContent = 'Update preferences';
     $('stamp').textContent = `Last updated ${data.response.updated_at} UTC`;
   }
+
+  // Team members read the same form their coordinator fills in. The fields are
+  // locked and the save button is gone; the API refuses their writes regardless.
+  if (!data.canEdit) {
+    lockForm(data);
+  }
 })();
 
+function lockForm(data) {
+  ['phone', 'p1', 'r1', 'p2', 'r2', 'p3', 'r3'].forEach((id) => $(id).readOnly = true);
+  $('save').remove();
+
+  const coord = `${data.team.coordinator_name} (${data.team.coordinator_roll})`;
+  $('viewOnly').style.display = '';
+  $('viewOnly').innerHTML = data.response
+    ? `Submitted by your coordinator, <b>${esc(coord)}</b>, on ${esc(data.response.submitted_at)} UTC.
+       Only they can change it — ask them if something needs updating.`
+    : `Your coordinator, <b>${esc(coord)}</b>, has not submitted your team’s preferences yet.
+       This is the form they will fill in.`;
+
+  $('stamp').textContent = data.response
+    ? `Last updated ${data.response.updated_at} UTC`
+    : 'Nothing submitted yet';
+}
+
 let dirty = false;
-['p1','r1','p2','r2','p3','r3'].forEach((id) => {
+['phone','p1','r1','p2','r2','p3','r3'].forEach((id) => {
   document.addEventListener('input', (e) => { if (e.target.id === id) dirty = true; });
 });
 window.addEventListener('beforeunload', (e) => {
   if (dirty) { e.preventDefault(); e.returnValue = ''; }
 });
 
-$('save').onclick = async () => {
-  const body = {};
+if ($('save')) $('save').onclick = async () => {
+  const body = { phone: $('phone').value };
   [1, 2, 3].forEach((n) => { body['preference' + n] = $('p' + n).value; body['reason' + n] = $('r' + n).value; });
+
+  if (!/^(?:\+?91|0)?[6-9]\d{9}$/.test(body.phone.replace(/[\s()-]/g, ''))) {
+    $('phone').focus();
+    return show('Enter a valid 10-digit Indian mobile number (it may start with +91).', false);
+  }
+
   $('save').disabled = true;
   const r = await fetch(`/api/teams/${teamId}/form`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
   $('save').disabled = false;
-  if (!r.ok) return show(data.error || 'Could not save.', false);
+  if (!r.ok) {
+    if (data.field === 'phone') $('phone').focus();
+    return show(data.error || 'Could not save.', false);
+  }
+  if (data.phone) $('phone').value = data.phone;
   $('save').textContent = 'Update preferences';
   dirty = false;
   show('Preferences saved. You can come back and edit them any time.', true);

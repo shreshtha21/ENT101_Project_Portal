@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Student view — ENT101 Admin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>ENT101 AUT'26 — Admin · student view</h1>
+  <div class="row" style="margin:0">
+    <span class="who" id="who"></span>
+    <button class="ghost" onclick="location.href='/admin.html'">&larr; Admin console</button>
+  </div>
+</header>
+<div class="wrap">
+  <div id="banner"></div>
+  <div id="content"></div>
+</div>
+<script>
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const roll = new URLSearchParams(location.search).get('roll') || '';
+
+// A faithful, read-only replica of what this student sees on /index.html —
+// same data, same server-computed canSubmit flag, no controls that act.
+function teamCard(t) {
+  return `
+    <div class="team ${t.isMyTeam ? 'mine' : ''}">
+      <div class="id">${esc(t.team_name)}
+        ${t.isMyTeam ? '· <span class="pill mine">their team</span>' : ''}
+        ${t.submitted ? '<span class="pill done">submitted</span>' : ''}</div>
+      <div class="ta">TA POC: <b>${esc(t.ta_poc)}</b></div>
+      <ul class="members">
+        ${t.members.map((m) => `<li${m.coordinator ? ' class="coord"' : ''}>
+            ${esc(m.name)} <span class="roll">${esc(m.roll)}</span>
+            ${m.coordinator ? '<span class="tag">coordinator</span>' : ''}
+          </li>`).join('')}
+      </ul>
+      ${t.canSubmit
+        ? `<button class="readonly">${t.submitted ? 'Edit preferences' : 'Submit preferences'}</button>`
+        : t.canViewResponse
+          ? `<button class="ghost readonly">${t.submitted ? 'View your team’s preferences' : 'See your team’s form'}</button>`
+          : `<button class="ghost readonly" disabled>View only</button>`}
+    </div>`;
+}
+
+function formPreview(form, team) {
+  const r = form.response;
+  const prefs = [1, 2, 3].map((n) => `
+    <div class="pref">
+      <h3>Preference ${n}</h3>
+      <label>Startup name</label>
+      <input value="${r ? esc(r['preference' + n]) : ''}" readonly>
+      <label>Why this startup?</label>
+      <textarea readonly>${r ? esc(r['reason' + n]) : ''}</textarea>
+    </div>`).join('');
+
+  return `
+    <h2 style="margin-top:28px">${form.canEdit ? 'Their preference form' : 'What their coordinator submitted'}</h2>
+    <p class="sub">${team ? esc(team.team_name) : ''} — ${form.canEdit
+      ? 'read-only copy of the form this coordinator fills in.'
+      : 'read-only copy of the form this student can read but not edit.'}</p>
+    <div class="card readonly">
+      <div class="pref">
+        <h3>Contact number <span class="req">required</span></h3>
+        <label>Coordinator phone number</label>
+        <input value="${esc(form.phone)}" readonly placeholder="Not given yet">
+      </div>
+      ${prefs}
+      <p class="hint">${r
+        ? 'Last updated ' + esc(r.updated_at) + ' UTC'
+        : 'This team has not submitted its preferences yet.'}</p>
+    </div>`;
+}
+
+(async () => {
+  const res = await fetch(`/admin/api/preview/${encodeURIComponent(roll)}`);
+  if (res.status === 403) return location.href = '/admin-login.html';
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    document.getElementById('banner').innerHTML =
+      `<div class="note">${esc(d.error || 'Could not load that student.')}</div>`;
+    return;
+  }
+
+  document.getElementById('who').textContent = `${d.student.name} · ${d.student.roll}`;
+  const mine = d.teams.find((t) => t.isMyTeam);
+
+  document.getElementById('banner').innerHTML = `
+    <div class="preview-banner">
+      Previewing the portal as <b>${esc(d.student.name)}</b> (${esc(d.student.roll)}) —
+      ${d.student.role === 'coordinator'
+        ? `<b>coordinator</b> of ${esc(mine.team_name)}`
+        : `<b>team member</b> of ${esc(mine.team_name)}`}.
+      This view is read-only; nothing here can submit or change their data.
+    </div>
+    ${d.student.role === 'coordinator'
+      ? `<div class="note ok">They are the coordinator for ${esc(mine.team_name)} — they submit its three startup preferences.</div>`
+      : `<div class="note">They are on ${esc(mine.team_name)}. Their coordinator,
+         <b>${esc(mine.coordinator_name)}</b>, submits the team's three startup preferences —
+         they can read that submission but not change it.</div>`}`;
+
+  document.getElementById('content').innerHTML = `
+    <h2>All teams</h2>
+    <p class="sub">Exactly the list this student sees, in the same order.</p>
+    <div class="grid readonly">${d.teams.map(teamCard).join('')}</div>
+    ${d.form ? formPreview(d.form, mine) : ''}`;
+})();
+</script>
+</body>
+</html>

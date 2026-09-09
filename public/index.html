@@ -51,8 +51,11 @@ function render() {
       </ul>
       ${t.canSubmit
         ? `<button onclick="location.href='/form.html?teamId=${t.id}'">${t.submitted ? 'Edit preferences' : 'Submit preferences'}</button>`
-        : `<button class="ghost" disabled title="${t.isMyTeam ? 'Only your team coordinator can submit' : 'View only'}">
-             ${t.isMyTeam ? 'Coordinator submits for your team' : 'View only'}</button>`}
+        : t.canViewResponse
+          ? `<button class="ghost" onclick="location.href='/form.html?teamId=${t.id}'"
+                title="See what your coordinator submitted">
+               ${t.submitted ? 'View your team’s preferences' : 'See your team’s form'}</button>`
+          : `<button class="ghost" disabled title="View only">View only</button>`}
     </div>`).join('') || '<p class="sub">No teams match that search.</p>';
 }
 
@@ -64,11 +67,13 @@ function render() {
 
   data = await (await fetch('/api/teams')).json();
   const mine = data.teams.find((t) => t.isMyTeam);
+  const needsPhone = data.me.isCoordinator && !data.me.phone;
   document.getElementById('banner').innerHTML = me.isCoordinator
-    ? `<div class="note ok">You are the coordinator for ${esc(mine.team_name)} — you submit its three startup preferences.
+    ? `<div class="note ok">You are the coordinator for ${esc(mine.team_name)} — you submit its three startup preferences${needsPhone ? ' and your contact number, which is required' : ''}.
        <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'Edit them' : 'Submit them now'} &rarr;</a></div>`
     : `<div class="note">You are on ${esc(mine.team_name)}. Your coordinator,
-       <b>${esc(mine.coordinator_name)}</b>, submits the team's three startup preferences.</div>`;
+       <b>${esc(mine.coordinator_name)}</b>, submits the team's three startup preferences.
+       <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'See what they submitted' : 'See your team’s form'} &rarr;</a></div>`;
   render();
 })();
 document.getElementById('q').addEventListener('input', render);

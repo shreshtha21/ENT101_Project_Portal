@@ -2,6 +2,8 @@ const express = require('express');
 const db = require('../db');
 const requireStudent = require('../middleware/requireStudent');
 const requireCoordinator = require('../middleware/requireCoordinator');
+const requireTeamMember = require('../middleware/requireTeamMember');
+const { normalizePhone, PHONE_HELP } = require('../lib/phone');
 
 const router = express.Router();
 
@@ -13,25 +15,43 @@ async function teamPayload(teamId) {
   const tRes = await db.query('SELECT id, team_name, ta_poc, coordinator_name, coordinator_roll FROM teams WHERE id = $1', [teamId]);
   const t = tRes.rows[0];
   if (!t) return {};
-  const mRes = await db.query('SELECT name, roll, is_coordinator FROM students WHERE team_id = $1 ORDER BY slot', [teamId]);
-  return { ...t, members: mRes.rows.map((m) => ({ name: m.name, roll: m.roll, coordinator: !!m.is_coordinator })) };
+  const mRes = await db.query('SELECT name, roll, phone, is_coordinator FROM students WHERE team_id = $1 ORDER BY slot', [teamId]);
+  const members = mRes.rows.map((m) => ({ name: m.name, roll: m.roll, coordinator: !!m.is_coordinator }));
+  const coord = mRes.rows.find((m) => m.is_coordinator);
+  return { ...t, coordinator_phone: (coord && coord.phone) || '', members };
 }
 
-// Only the team's coordinator may open the form.
-router.get('/teams/:id/form', requireStudent, requireCoordinator, async (req, res) => {
-  const rowRes = await db.query('SELECT preferences_json, submitted_at, updated_at FROM responses WHERE team_id = $1', [req.teamId]);
+// Any of the team's five students may read the form; only the coordinator may edit
+// it. `canEdit` is decided here, and the POST below enforces it independently.
+router.get('/teams/:id/form', requireStudent, requireTeamMember, async (req, res) => {
+  const rowRes = await db.query(
+    'SELECT preferences_json, submitted_by_roll, submitted_at, updated_at FROM responses WHERE team_id = $1',
+    [req.teamId]
+  );
   const row = rowRes.rows[0];
   const team = await teamPayload(req.teamId);
   res.json({
     team,
+    canEdit: !!req.student.is_coordinator,
+    coordinatorPhone: team.coordinator_phone || '',
     response: row
-      ? { ...JSON.parse(row.preferences_json), submitted_at: row.submitted_at, updated_at: row.updated_at }
+      ? {
+          ...JSON.parse(row.preferences_json),
+          submitted_by_roll: row.submitted_by_roll,
+          submitted_at: row.submitted_at,
+          updated_at: row.updated_at,
+        }
       : null,
   });
 });
 
 // Only the team's coordinator may submit or edit. Stored against the team, not the student.
 router.post('/teams/:id/form', requireStudent, requireCoordinator, async (req, res) => {
+  const phone = normalizePhone(req.body.phone);
+  if (!phone) {
+    return res.status(400).json({ error: `Your phone number is required. ${PHONE_HELP}`, field: 'phone' });
+  }
+
   const prefs = [1, 2, 3].map((n) => normalize(req.body[`preference${n}`], MAX_LEN));
   const notes = [1, 2, 3].map((n) => normalize(req.body[`reason${n}`], MAX_NOTE));
 
@@ -48,6 +68,8 @@ router.post('/teams/:id/form', requireStudent, requireCoordinator, async (req, r
     preference3: prefs[2], reason3: notes[2],
   });
 
+  await db.query('UPDATE students SET phone = $1 WHERE id = $2', [phone, req.student.id]);
+
   const existingRes = await db.query('SELECT id FROM responses WHERE team_id = $1', [req.teamId]);
   const existing = existingRes.rows[0];
 
@@ -62,7 +84,7 @@ router.post('/teams/:id/form', requireStudent, requireCoordinator, async (req, r
       [req.teamId, req.student.roll, payload]
     );
   }
-  res.json({ ok: true, updated: !!existing });
+  res.json({ ok: true, updated: !!existing, phone });
 });
 
 // Read-only team detail — any logged-in student may view any team.
