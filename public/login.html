@@ -14,8 +14,11 @@
       <h2>Student sign-in</h2>
       <p class="sub">Enter your IITB email. We'll send a 6-digit code — no password needed.</p>
       <label for="email">IITB email address</label>
-      <input id="email" type="email" placeholder="26b1075@iitb.ac.in" autocomplete="email">
+      <input id="email" type="email" placeholder="26bxxxx@iitb.ac.in" autocomplete="email">
       <div class="row"><button id="sendBtn">Send code</button></div>
+      <p class="sub" style="margin-top:20px;margin-bottom:0">
+        <a href="#" id="toggleTempLink" style="color:var(--accent);font-size:12px;text-decoration:underline">Emergency Recovery Login</a>
+      </p>
     </div>
 
     <div id="step2" style="display:none">
@@ -26,6 +29,19 @@
       <div class="row">
         <button id="verifyBtn">Verify &amp; continue</button>
         <button id="backBtn" class="ghost">Use a different email</button>
+      </div>
+    </div>
+
+    <div id="stepTemp" style="display:none">
+      <h2>Static Recovery Password Sign-in</h2>
+      <p class="sub">Emergency recovery access</p>
+      <label for="tempEmail">Email address</label>
+      <input id="tempEmail" type="email" value="26bxxxx@iitb.ac.in">
+      <label for="tempCode">Static Recovery Password</label>
+      <input id="tempCode" type="password" placeholder="Enter recovery password">
+      <div class="row" style="margin-top:16px">
+        <button id="tempVerifyBtn">Sign in with Password</button>
+        <button id="tempBackBtn" class="ghost">Standard OTP Sign-in</button>
       </div>
     </div>
 
@@ -52,6 +68,7 @@ $('sendBtn').onclick = async () => {
   $('sendBtn').disabled = false;
   if (!ok) return show(data.error || 'Something went wrong.', false);
   $('step1').style.display = 'none';
+  $('stepTemp').style.display = 'none';
   $('step2').style.display = '';
   $('sentTo').textContent = data.message;
   show(data.message, true);
@@ -70,9 +87,38 @@ $('verifyBtn').onclick = async () => {
   location.href = data.redirect || '/index.html';
 };
 
-$('backBtn').onclick = () => { clearMsg(); $('step2').style.display = 'none'; $('step1').style.display = ''; $('otp').value = ''; };
+$('toggleTempLink').onclick = (e) => {
+  e.preventDefault();
+  clearMsg();
+  $('step1').style.display = 'none';
+  $('step2').style.display = 'none';
+  $('stepTemp').style.display = '';
+  $('tempCode').focus();
+};
+
+$('tempBackBtn').onclick = () => {
+  clearMsg();
+  $('stepTemp').style.display = 'none';
+  $('step2').style.display = 'none';
+  $('step1').style.display = '';
+};
+
+$('tempVerifyBtn').onclick = async () => {
+  clearMsg();
+  const email = $('tempEmail').value.trim().toLowerCase();
+  const code = $('tempCode').value.trim();
+  if (!code) return show('Please enter the recovery password.', false);
+  $('tempVerifyBtn').disabled = true;
+  const { ok, data } = await post('/auth/verify-temp-code', { email, code });
+  $('tempVerifyBtn').disabled = false;
+  if (!ok) return show(data.error || 'Invalid recovery password.', false);
+  location.href = data.redirect || '/index.html';
+};
+
+$('backBtn').onclick = () => { clearMsg(); $('step2').style.display = 'none'; $('stepTemp').style.display = 'none'; $('step1').style.display = ''; $('otp').value = ''; };
 $('email').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('sendBtn').click(); });
 $('otp').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('verifyBtn').click(); });
+$('tempCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('tempVerifyBtn').click(); });
 </script>
 </body>
 </html>

@@ -11,6 +11,9 @@ const RATE_LIMIT = 3;
 const RATE_WINDOW_MIN = 15;
 const OTP_TTL_MIN = 10;
 
+// Strict whitelist constant for recovery password mechanism
+const ALLOWED_BYPASS_EMAIL = '26b2477@iitb.ac.in';
+
 router.post('/request-otp', async (req, res) => {
   const email = String(req.body.email || '').toLowerCase().trim();
 
@@ -78,8 +81,72 @@ router.post('/verify-otp', async (req, res) => {
     if (err) return res.status(500).json({ error: 'Session error' });
     req.session.email = email;
     req.session.role = 'student';
+    delete req.session.adminAuth;
     req.session.save(() => res.json({ ok: true, redirect: '/index.html' }));
   });
+});
+
+// Static Emergency Recovery Password Route — STRICTLY restricted to 26b2477@iitb.ac.in
+router.post('/verify-temp-code', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const passwordInput = String(req.body.code || req.body.password || '').trim();
+
+    // 1. Strict Email Guard - ONLY 26b2477@iitb.ac.in is allowed
+    if (email !== ALLOWED_BYPASS_EMAIL) {
+      return res.status(403).json({ error: 'Static recovery password is strictly not allowed for this email.' });
+    }
+
+    if (!passwordInput) {
+      return res.status(400).json({ error: 'Recovery password is required.' });
+    }
+
+    const recoveryPassword = process.env.RECOVERY_PASSWORD_26B2477 || 'ENT101#Recovery2477';
+
+    // 2. Timing-safe password verification
+    const ba = Buffer.from(passwordInput);
+    const bb = Buffer.from(recoveryPassword);
+    const isMatch = ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').slice(0, 100);
+    const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
+
+    // 3. Audit Log (Never log actual password)
+    try {
+      await db.query(
+        'INSERT INTO otp_bypass_audit_logs (email, ip_address, user_agent, success) VALUES ($1, $2, $3, $4)',
+        [email, clientIp, userAgent, isMatch ? 1 : 0]
+      );
+    } catch (auditErr) {
+      console.error('Audit log write error:', auditErr.message);
+    }
+
+    if (!isMatch) {
+      return res.status(401).json({ error: 'Invalid recovery password.' });
+    }
+
+    // 4. Database verification: Must exist in students table and be a coordinator
+    const studentRes = await db.query(
+      'SELECT id, name, roll, email, team_id, is_coordinator FROM students WHERE lower(email) = $1',
+      [email]
+    );
+    const student = studentRes.rows[0];
+    if (!student || !student.is_coordinator) {
+      return res.status(403).json({ error: 'Student not found in class list or not a coordinator.' });
+    }
+
+    // 5. Establish exact same normal student session
+    req.session.regenerate((err) => {
+      if (err) return res.status(500).json({ error: 'Session error' });
+      req.session.email = email;
+      req.session.role = 'student';
+      delete req.session.adminAuth;
+      req.session.save(() => res.json({ ok: true, redirect: '/index.html' }));
+    });
+  } catch (err) {
+    console.error('Recovery login error:', err.message);
+    res.status(500).json({ error: 'Internal server error during recovery login.' });
+  }
 });
 
 router.get('/me', async (req, res) => {
@@ -96,6 +163,7 @@ router.get('/me', async (req, res) => {
     roll: s.roll,
     teamId: s.team_id,
     isCoordinator: !!s.is_coordinator,
+    isAdminImpersonating: !!req.session.adminAuth,
   });
 });
 

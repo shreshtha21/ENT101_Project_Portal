@@ -10,65 +10,107 @@
 <header class="bar">
   <h1>ENT101 AUT'26 — Admin</h1>
   <div class="row" style="margin:0">
-    <button id="export">Export CSV</button>
+    <button onclick="location.href='/admin/api/export.csv'">Export CSV</button>
     <button class="ghost" onclick="location.href='/admin/logout'">Log out</button>
   </div>
 </header>
 <div class="wrap">
-  <div class="tabs">
-    <button id="tab-responses" class="on" data-tab="responses">Responses</button>
-    <button id="tab-students" data-tab="students">Students</button>
+  <h2>Startup preference responses</h2>
+  <div class="stats" id="stats"></div>
+
+  <!-- Static Emergency Recovery Password Card -->
+  <div style="margin-top:20px;background:rgba(255,152,0,0.08);border:1px solid rgba(255,152,0,0.3);padding:16px 20px;border-radius:10px">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+      <div>
+        <h3 style="margin:0 0 4px 0;font-size:16px;color:#ffa726">🔑 Static Emergency Recovery Password (Coordinator 26B2477 Only)</h3>
+        <p class="sub" style="margin:0">Static recovery mechanism for coordinator <b>26b2477@iitb.ac.in</b>. Password configured via environment variable <code>RECOVERY_PASSWORD_26B2477</code>.</p>
+      </div>
+      <div id="bypassStatusBadge"><span class="pill done" style="background:#2e7d32">Active</span></div>
+    </div>
+    <details style="margin-top:14px;font-size:12px" open>
+      <summary style="cursor:pointer;color:#ffa726"><b>View Audit Logs (26b2477@iitb.ac.in)</b></summary>
+      <div id="auditLogList" style="margin-top:8px;max-height:160px;overflow-y:auto"></div>
+    </details>
   </div>
 
-  <section id="pane-responses">
-    <h2>Startup preference responses</h2>
-    <div class="stats" id="stats"></div>
-    <p class="sub" style="margin-top:16px">Type a name in the TA POC column and press Enter to assign it. Default is “Not assigned”.</p>
-    <div class="row"><input id="q" placeholder="Search team, coordinator, TA, or startup…" style="max-width:340px"></div>
-    <div class="tablewrap"><table id="tbl"></table></div>
-  </section>
+  <div class="row" style="margin-top:20px;background:rgba(255,255,255,0.04);padding:12px 16px;border-radius:8px;align-items:center;gap:12px">
+    <b style="font-size:14px;color:var(--fg)">👁️ Preview Student View:</b>
+    <input id="impInput" placeholder="Enter roll no. or email (e.g. 26B1075)..." style="max-width:300px;font-size:13px;padding:6px 10px">
+    <button onclick="doImpersonate(document.getElementById('impInput').value)" style="padding:6px 14px;font-size:13px">Preview as Student</button>
+  </div>
 
-  <section id="pane-students" hidden>
-    <h2>Students</h2>
-    <p class="sub">All 195 students — coordinators and team members alike. Use “View as” to see the
-       portal exactly as that student sees it.</p>
-    <div class="stats" id="sstats"></div>
-    <div class="row">
-      <input id="sq" placeholder="Search name, roll, email, phone, team, or TA…" style="max-width:340px">
-      <select id="srole" style="max-width:190px">
-        <option value="">All roles</option>
-        <option value="coordinator">Coordinators only</option>
-        <option value="member">Team members only</option>
-      </select>
-    </div>
-    <div class="tablewrap"><table id="stbl"></table></div>
-  </section>
+  <p class="sub" style="margin-top:16px">Type a name in the TA POC column and press Enter to assign it. Click "View" next to any student or coordinator to preview their portal experience.</p>
+  <div class="row"><input id="q" placeholder="Search team, coordinator, TA, or startup…" style="max-width:340px"></div>
+  <div class="tablewrap"><table id="tbl"></table></div>
 </div>
 <script>
 let rows = [];
-let students = [];
-let tab = 'responses';
-
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
-/* ---------------- Responses tab ---------------- */
+async function loadBypassStatus() {
+  const r = await fetch('/admin/api/bypass-status');
+  if (!r.ok) return;
+  const d = await r.json();
+
+  const logs = d.auditLogs || [];
+  document.getElementById('auditLogList').innerHTML = logs.length ? `
+    <table style="width:100%;font-size:11px;border-collapse:collapse">
+      <thead><tr style="text-align:left;border-bottom:1px solid rgba(255,255,255,0.1)"><th>Time (UTC)</th><th>IP Address</th><th>Result</th></tr></thead>
+      <tbody>${logs.map((l) => `
+        <tr style="border-bottom:1px solid rgba(255,255,255,0.05)">
+          <td>${esc(l.used_at)}</td>
+          <td>${esc(l.ip_address || 'unknown')}</td>
+          <td>${l.success ? '<b style="color:#66bb6a">Success</b>' : '<b style="color:#ef5350">Failed</b>'}</td>
+        </tr>
+      `).join('')}</tbody>
+    </table>
+  ` : '<p style="margin:4px 0;color:#aaa">No recovery login attempts recorded yet.</p>';
+}
+
+async function doImpersonate(emailOrRoll) {
+  const val = String(emailOrRoll || '').trim();
+  if (!val) return alert('Please enter a student email or roll number.');
+  const res = await fetch('/admin/impersonate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: val }),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (res.ok && d.redirect) {
+    location.href = d.redirect;
+  } else {
+    alert(d.error || 'Could not preview student view.');
+  }
+}
 
 function render() {
   const q = document.getElementById('q').value.toLowerCase().trim();
   const list = rows.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
   document.getElementById('tbl').innerHTML = `
-    <thead><tr><th>Team</th><th>TA POC</th><th>Coordinator</th><th>Phone</th><th>Status</th>
+    <thead><tr><th>Team</th><th>TA POC</th><th>Coordinator</th><th>Members</th><th>Status</th>
       <th>Pref 1</th><th>Pref 2</th><th>Pref 3</th><th>Updated (UTC)</th></tr></thead>
     <tbody>${list.map((r) => `
       <tr>
-        <td><b>${esc(r.team_name)}</b><br><span class="who">${r.members.length} students</span></td>
+        <td><b>${esc(r.team_name)}</b></td>
         <td><input class="ta-input" data-team="${r.team_id}" value="${esc(r.ta_poc)}"
               title="Type a TA name and press Enter to assign"></td>
-        <td>${esc(r.coordinator_name)}<br><span class="who">${esc(r.coordinator_roll)}</span>
-            <br><button class="linkish" data-view="${esc(r.coordinator_roll)}">View as coordinator</button></td>
-        <td>${r.coordinator_phone
-              ? esc(r.coordinator_phone)
-              : '<span class="pill warn">not given</span>'}</td>
+        <td>
+          <b>${esc(r.coordinator_name)}</b><br><span class="who">${esc(r.coordinator_roll)}</span><br>
+          <button class="ghost" style="padding:2px 8px;font-size:11px;margin-top:4px" onclick="doImpersonate('${esc(r.coordinator_email)}')">👁️ View (Coord)</button>
+        </td>
+        <td>
+          <details style="font-size:12px">
+            <summary style="cursor:pointer;color:var(--accent)"><b>${r.members.length} members</b></summary>
+            <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;min-width:180px">
+              ${r.members.map((m) => `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid rgba(255,255,255,0.05);padding-bottom:3px">
+                  <span>${esc(m.name)} <span class="who">(${esc(m.roll)})</span>${m.coordinator ? ' <b style="color:var(--ok)">[Coord]</b>' : ''}</span>
+                  <button class="ghost" style="padding:1px 6px;font-size:10px" onclick="doImpersonate('${esc(m.email)}')">View</button>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+        </td>
         <td>${r.submitted ? '<span class="pill done">submitted</span>' : '<span class="pill">pending</span>'}</td>
         <td>${esc(r.preference1)}${r.reason1 ? `<br><span class="who">${esc(r.reason1)}</span>` : ''}</td>
         <td>${esc(r.preference2)}${r.reason2 ? `<br><span class="who">${esc(r.reason2)}</span>` : ''}</td>
@@ -94,81 +136,6 @@ function render() {
   });
 }
 
-/* ---------------- Students tab ---------------- */
-
-function renderStudents() {
-  const q = document.getElementById('sq').value.toLowerCase().trim();
-  const role = document.getElementById('srole').value;
-  const list = students.filter((s) => {
-    if (role && s.role !== role) return false;
-    if (!q) return true;
-    return [s.name, s.roll, s.email, s.phone, s.team_name, s.ta_poc].join(' ').toLowerCase().includes(q);
-  });
-
-  document.getElementById('stbl').innerHTML = `
-    <thead><tr><th>Name</th><th>Roll</th><th>Email</th><th>Team</th><th>Role</th>
-      <th>Phone</th><th>TA POC</th><th>Team status</th><th></th></tr></thead>
-    <tbody>${list.map((s) => `
-      <tr>
-        <td><b>${esc(s.name)}</b></td>
-        <td>${esc(s.roll)}</td>
-        <td>${esc(s.email)}</td>
-        <td>${esc(s.team_name)}</td>
-        <td>${s.role === 'coordinator'
-              ? '<span class="pill coord">coordinator</span>'
-              : '<span class="pill">member</span>'}</td>
-        <td>${s.role === 'coordinator'
-              ? (s.phone ? esc(s.phone) : '<span class="pill warn">not given</span>')
-              : '<span class="who">—</span>'}</td>
-        <td>${esc(s.ta_poc)}</td>
-        <td>${s.team_submitted ? '<span class="pill done">submitted</span>' : '<span class="pill">pending</span>'}</td>
-        <td><button class="linkish" data-view="${esc(s.roll)}">View as student</button></td>
-      </tr>`).join('')}</tbody>`;
-
-  if (!list.length) {
-    document.getElementById('stbl').innerHTML =
-      '<tbody><tr><td class="sub">No students match that search.</td></tr></tbody>';
-  }
-}
-
-/* ---------------- Tabs, preview, loading ---------------- */
-
-function showTab(name) {
-  tab = name;
-  document.getElementById('pane-responses').hidden = name !== 'responses';
-  document.getElementById('pane-students').hidden = name !== 'students';
-  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
-  document.getElementById('export').textContent = name === 'students' ? 'Export students CSV' : 'Export CSV';
-  if (name === 'students' && !students.length) loadStudents();
-}
-
-document.querySelectorAll('.tabs button').forEach((b) => {
-  b.addEventListener('click', () => showTab(b.dataset.tab));
-});
-
-document.getElementById('export').addEventListener('click', () => {
-  location.href = tab === 'students' ? '/admin/api/students.csv' : '/admin/api/export.csv';
-});
-
-// One delegated handler covers the "View as" buttons in both tables.
-document.addEventListener('click', (e) => {
-  const roll = e.target && e.target.dataset && e.target.dataset.view;
-  if (roll) window.open(`/admin-preview.html?roll=${encodeURIComponent(roll)}`, '_blank');
-});
-
-async function loadStudents() {
-  const r = await fetch('/admin/api/students');
-  if (!r.ok) return location.href = '/admin-login.html';
-  const d = await r.json();
-  students = d.students;
-  document.getElementById('sstats').innerHTML = `
-    <div class="stat"><b>${d.total}</b><span>students</span></div>
-    <div class="stat"><b>${d.coordinators}</b><span>coordinators</span></div>
-    <div class="stat"><b>${d.members}</b><span>team members</span></div>
-    <div class="stat"><b>${d.withPhone}</b><span>phone numbers on file</span></div>`;
-  renderStudents();
-}
-
 (async () => {
   const r = await fetch('/admin/api/responses');
   if (!r.ok) return location.href = '/admin-login.html';
@@ -179,14 +146,12 @@ async function loadStudents() {
     <div class="stat"><b>${d.submitted}</b><span>submitted</span></div>
     <div class="stat"><b>${d.total - d.submitted}</b><span>pending</span></div>
     <div class="stat"><b>${d.students}</b><span>students</span></div>
-    <div class="stat"><b>${d.taAssigned}</b><span>TA POCs assigned</span></div>
-    <div class="stat"><b>${d.phones}</b><span>coordinator phones</span></div>`;
+    <div class="stat"><b>${d.taAssigned}</b><span>TA POCs assigned</span></div>`;
   render();
+  loadBypassStatus();
 })();
-
 document.getElementById('q').addEventListener('input', render);
-document.getElementById('sq').addEventListener('input', renderStudents);
-document.getElementById('srole').addEventListener('change', renderStudents);
+document.getElementById('impInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doImpersonate(e.target.value); });
 </script>
 </body>
 </html>

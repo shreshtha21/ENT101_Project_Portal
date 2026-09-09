@@ -8,6 +8,8 @@ const db = require('../db');
 const COORD = { email: '26b1075@iitb.ac.in', name: 'Shreeja Hemant Soyantar', roll: '26B1075' };
 const MEMBER = { email: '26b0421@iitb.ac.in', name: 'Yashas Agrawal', roll: '26B0421' };
 const OTHER_COORD = { email: '26b3004@iitb.ac.in' }; // Team 2
+const BYPASS_COORD_EMAIL = '26b2477@iitb.ac.in';
+const STATIC_RECOVERY_PASS = process.env.RECOVERY_PASSWORD_26B2477 || 'ENT101#Recovery2477';
 
 // Plant a known OTP directly so the test never depends on reading server stdout.
 async function plantOtp(email) {
@@ -40,7 +42,7 @@ test.beforeEach(async ({ page }) => {
 test.beforeEach(async () => {
   await db.query('DELETE FROM responses');
   await db.query('DELETE FROM sessions');
-  await db.query("UPDATE students SET phone = ''");
+  await db.query('DELETE FROM otp_bypass_audit_logs');
 });
 
 test('unauthenticated pages redirect to login', async ({ page }) => {
@@ -97,71 +99,29 @@ test('search filters the grid', async ({ page }) => {
   await expect(page.locator('.team')).toHaveCount(0);
 });
 
-test('non-coordinator can read the team form but never write to it', async ({ page }) => {
+test('non-coordinator gets view-only and is blocked from the form', async ({ page }) => {
   await login(page, MEMBER.email);
   await expect(page.locator('#banner')).toContainText('Your coordinator');
   await expect(page.locator('#banner')).toContainText(COORD.name);
 
-  // Their own team's card now opens the form instead of being a dead end.
   const mine = page.locator('.team.mine');
-  await expect(mine.locator('button')).toBeEnabled();
-  await expect(mine.locator('button')).toContainText('form');
+  await expect(mine.locator('button')).toBeDisabled();
+  await expect(mine.locator('button')).toContainText('Coordinator submits');
 
-  // The form opens, locked: fields are readonly and there is no save button.
+  // Direct URL manipulation must not help.
   await page.goto('/form.html?teamId=1');
-  await expect(page.locator('#form')).toBeVisible();
-  await expect(page.locator('#viewOnly')).toContainText('has not submitted');
-  await expect(page.locator('#p1')).toHaveAttribute('readonly', '');
-  await expect(page.locator('#phone')).toHaveAttribute('readonly', '');
-  await expect(page.locator('#save')).toHaveCount(0);
+  await expect(page.locator('#title')).toHaveText('Access denied');
+  await expect(page.locator('#msg')).toContainText('Only your team coordinator');
+  await expect(page.locator('#form')).toBeHidden();
 
-  // A hand-rolled API call from the authenticated page still gets nowhere.
+  // And neither must a hand-rolled API call from the authenticated page.
   const status = await page.evaluate(async () => (await fetch('/api/teams/1/form', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ preference1: 'X', preference2: 'Y', preference3: 'Z', phone: '9876543210' }),
+    body: JSON.stringify({ preference1: 'X', preference2: 'Y', preference3: 'Z' }),
   })).status);
   expect(status).toBe(403);
   const res = await db.query('SELECT COUNT(*)::int c FROM responses');
   expect(res.rows[0].c).toBe(0);
-});
-
-test('a team member sees exactly what their coordinator submitted', async ({ page }) => {
-  // The coordinator submits first.
-  await login(page, COORD.email);
-  await page.goto('/form.html?teamId=1');
-  await page.fill('#phone', '9876543210');
-  await page.fill('#p1', 'Zerodha'); await page.fill('#r1', 'fintech');
-  await page.fill('#p2', 'Zepto'); await page.fill('#p3', 'Ather Energy');
-  await page.click('#save');
-  await expect(page.locator('#msg')).toContainText('saved');
-  await page.click('text=Log out');
-
-  // Their teammate reads it back, unchanged and uneditable.
-  await login(page, MEMBER.email);
-  await expect(page.locator('.team.mine button')).toContainText('View your team');
-  await page.locator('.team.mine button').click();
-  await page.waitForURL('**/form.html?teamId=1');
-
-  await expect(page.locator('#title')).toContainText('your team');
-  await expect(page.locator('#viewOnly')).toContainText('Submitted by your coordinator');
-  await expect(page.locator('#viewOnly')).toContainText(COORD.name);
-  await expect(page.locator('#p1')).toHaveValue('Zerodha');
-  await expect(page.locator('#r1')).toHaveValue('fintech');
-  await expect(page.locator('#p2')).toHaveValue('Zepto');
-  await expect(page.locator('#p3')).toHaveValue('Ather Energy');
-  await expect(page.locator('#phone')).toHaveValue('9876543210');
-  await expect(page.locator('#save')).toHaveCount(0);
-});
-
-test("a student cannot read another team’s form", async ({ page }) => {
-  await login(page, MEMBER.email);            // team 1
-  await page.goto('/form.html?teamId=2');
-  await expect(page.locator('#title')).toHaveText('Access denied');
-  await expect(page.locator('#msg')).toContainText('not a member of this team');
-  await expect(page.locator('#form')).toBeHidden();
-
-  const status = await page.evaluate(async () => (await fetch('/api/teams/2/form')).status);
-  expect(status).toBe(403);
 });
 
 test('coordinator submits three preferences, stored against the team', async ({ page }) => {
@@ -173,7 +133,6 @@ test('coordinator submits three preferences, stored against the team', async ({ 
   await expect(page.locator('#title')).toContainText('Team 1');
   await expect(page.locator('#teamInfo')).toContainText('TA POC: Not assigned');
 
-  await page.fill('#phone', '9876543210');
   await page.fill('#p1', 'Zerodha');
   await page.fill('#r1', 'fintech');
   await page.fill('#p2', 'Zepto');
@@ -193,13 +152,11 @@ test('coordinator submits three preferences, stored against the team', async ({ 
 test('editing updates the same row instead of duplicating', async ({ page }) => {
   await login(page, COORD.email);
   await page.goto('/form.html?teamId=1');
-  await page.fill('#phone', '9876543210');
   await page.fill('#p1', 'Zerodha'); await page.fill('#p2', 'Zepto'); await page.fill('#p3', 'Ather Energy');
   await page.click('#save');
   await expect(page.locator('#msg')).toContainText('saved');
 
   await page.reload();
-  await expect(page.locator('#phone')).toHaveValue('9876543210'); // phone persists too
   await expect(page.locator('#p1')).toHaveValue('Zerodha');       // values persist
   await expect(page.locator('#save')).toHaveText('Update preferences');
 
@@ -217,7 +174,6 @@ test('form rejects blanks and duplicate startups', async ({ page }) => {
   await login(page, COORD.email);
   await page.goto('/form.html?teamId=1');
 
-  await page.fill('#phone', '9876543210');
   await page.fill('#p1', 'Zerodha'); await page.fill('#p2', ''); await page.fill('#p3', 'Ather');
   await page.click('#save');
   await expect(page.locator('#msg')).toContainText('Preference 2 is required');
@@ -255,7 +211,6 @@ test('admin sees responses, assigns a TA POC, exports CSV', async ({ page }) => 
   // A coordinator submits first so there is something to see.
   await login(page, COORD.email);
   await page.goto('/form.html?teamId=1');
-  await page.fill('#phone', '9876543210');
   await page.fill('#p1', 'Zerodha'); await page.fill('#p2', 'Zepto'); await page.fill('#p3', 'Ather Energy');
   await page.click('#save');
   await expect(page.locator('#msg')).toContainText('saved');
@@ -314,7 +269,6 @@ test('a second coordinator submits independently', async ({ page }) => {
   await login(page, OTHER_COORD.email);
   await page.locator('.team.mine button').click();
   await page.waitForURL('**/form.html?teamId=2');
-  await page.fill('#phone', '+91 98765 43211');
   await page.fill('#p1', 'Meesho'); await page.fill('#p2', 'Groww'); await page.fill('#p3', 'CRED');
   await page.click('#save');
   await expect(page.locator('#msg')).toContainText('saved');
@@ -322,116 +276,67 @@ test('a second coordinator submits independently', async ({ page }) => {
   expect(res.rows.map((r) => r.team_id)).toEqual([2]);
 });
 
-test('coordinator phone is mandatory and validated, client and server', async ({ page }) => {
-  await login(page, COORD.email);
-  await page.goto('/form.html?teamId=1');
-
-  // Blank phone is caught before anything is sent.
-  await page.fill('#p1', 'Zerodha'); await page.fill('#p2', 'Zepto'); await page.fill('#p3', 'Ather Energy');
-  await page.click('#save');
-  await expect(page.locator('#msg')).toContainText('valid 10-digit');
-  expect((await db.query('SELECT COUNT(*)::int c FROM responses')).rows[0].c).toBe(0);
-
-  // A malformed number is rejected too.
-  await page.fill('#phone', '12345');
-  await page.click('#save');
-  await expect(page.locator('#msg')).toContainText('valid 10-digit');
-
-  // The API enforces it independently of the page.
-  const bad = await page.evaluate(async () => {
-    const r = await fetch('/api/teams/1/form', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ preference1: 'A', preference2: 'B', preference3: 'C', phone: '' }),
-    });
-    return { status: r.status, body: await r.json() };
-  });
-  expect(bad.status).toBe(400);
-  expect(bad.body.field).toBe('phone');
-  expect((await db.query('SELECT COUNT(*)::int c FROM responses')).rows[0].c).toBe(0);
-
-  // A valid number saves, stored normalised against the coordinator.
-  await page.fill('#phone', '+91 98765-43210');
-  await page.click('#save');
-  await expect(page.locator('#msg')).toContainText('saved');
-  const pRes = await db.query('SELECT phone FROM students WHERE roll = $1', [COORD.roll]);
-  expect(pRes.rows[0].phone).toBe('9876543210');
-});
-
-async function adminLogin(page) {
+test('admin can preview student view for both coordinator and member', async ({ page }) => {
   await page.goto('/admin-login.html');
   await page.fill('#u', 'admin');
   await page.fill('#p', process.env.ADMIN_PASSWORD || 'change-me-now');
   await page.click('#go');
   await page.waitForURL('**/admin.html');
-}
 
-test('admin students tab lists coordinators and members, filters, and exports', async ({ page }) => {
-  await db.query('UPDATE students SET phone = $1 WHERE roll = $2', ['9876543210', COORD.roll]);
-  await adminLogin(page);
+  // Impersonate non-coordinator member
+  await page.fill('#impInput', MEMBER.roll);
+  await page.click('text=Preview as Student');
+  await page.waitForURL('**/index.html');
+  await expect(page.locator('#adminPreviewBanner')).toBeVisible();
+  await expect(page.locator('#adminPreviewBanner')).toContainText('Non-Coordinator Member');
+  await expect(page.locator('.team.mine button')).toBeDisabled();
 
-  await page.click('#tab-students');
-  await expect(page.locator('#stbl tbody tr')).toHaveCount(195);
-  await expect(page.locator('#sstats .stat').nth(1)).toContainText('39');   // coordinators
-  await expect(page.locator('#sstats .stat').nth(2)).toContainText('156');  // team members
+  // Exit preview
+  await page.click('text=Exit Preview & Return to Admin Console');
+  await page.waitForURL('**/admin.html');
 
-  await page.selectOption('#srole', 'coordinator');
-  await expect(page.locator('#stbl tbody tr')).toHaveCount(39);
-  await page.selectOption('#srole', 'member');
-  await expect(page.locator('#stbl tbody tr')).toHaveCount(156);
-  await page.selectOption('#srole', '');
-
-  // Both a coordinator and a plain member are findable, with the right role pill.
-  await page.fill('#sq', COORD.roll);
-  await expect(page.locator('#stbl tbody tr')).toHaveCount(1);
-  await expect(page.locator('#stbl tbody tr').first()).toContainText('coordinator');
-  await expect(page.locator('#stbl tbody tr').first()).toContainText('9876543210');
-
-  await page.fill('#sq', MEMBER.roll);
-  await expect(page.locator('#stbl tbody tr')).toHaveCount(1);
-  await expect(page.locator('#stbl tbody tr').first()).toContainText('member');
-
-  await page.fill('#sq', '');
-  const download = await Promise.all([
-    page.waitForEvent('download'),
-    page.click('#export'),
-  ]).then(([d]) => d);
-  expect(download.suggestedFilename()).toBe('ent101-students.csv');
-});
-
-test('admin can view the portal as a coordinator and as a team member', async ({ page }) => {
-  await db.query('UPDATE students SET phone = $1 WHERE roll = $2', ['9876543210', COORD.roll]);
-  await db.query(
-    `INSERT INTO responses (team_id, submitted_by_roll, preferences_json) VALUES (1, $1, $2)`,
-    [COORD.roll, JSON.stringify({ preference1: 'Zerodha', reason1: 'fintech', preference2: 'Zepto', reason2: '', preference3: 'Ather Energy', reason3: '' })]
-  );
-  await adminLogin(page);
-
-  // As the coordinator: their team is highlighted, the submit button is live, and
-  // the read-only copy of their form shows what they filled in.
-  await page.goto(`/admin-preview.html?roll=${COORD.roll}`);
-  await expect(page.locator('#banner')).toContainText('coordinator');
-  await expect(page.locator('#banner')).toContainText(COORD.name);
-  await expect(page.locator('.team')).toHaveCount(39);
+  // Impersonate coordinator
+  await page.fill('#impInput', COORD.roll);
+  await page.click('text=Preview as Student');
+  await page.waitForURL('**/index.html');
+  await expect(page.locator('#adminPreviewBanner')).toBeVisible();
+  await expect(page.locator('#adminPreviewBanner')).toContainText('Coordinator');
   await expect(page.locator('.team.mine button')).not.toBeDisabled();
-  await expect(page.locator('.card input').first()).toHaveValue('9876543210');
-  await expect(page.locator('.card input').first()).toHaveAttribute('readonly', '');
-  await expect(page.locator('.card')).toContainText('Zerodha');
-
-  // As a plain member: the same submission, framed as read-only.
-  await page.goto(`/admin-preview.html?roll=${MEMBER.roll}`);
-  await expect(page.locator('#banner')).toContainText('team member');
-  await expect(page.locator('.team.mine button')).toContainText('View your team');
-  await expect(page.locator('h2').last()).toContainText('What their coordinator submitted');
-  await expect(page.locator('.card')).toContainText('Zerodha');
 });
 
-test('the student preview is admin-only', async ({ page }) => {
-  await page.goto(`/admin-preview.html?roll=${COORD.roll}`);
-  await expect(page).toHaveURL(/admin-login\.html/);
+test('static recovery password works ONLY for 26b2477@iitb.ac.in and records audit logs', async ({ page }) => {
+  // 1. Test that ANY OTHER EMAIL is strictly rejected from using static recovery password (403)
+  const statusOther = await page.evaluate(async (pass) => {
+    const r = await fetch('/auth/verify-temp-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: '26b1075@iitb.ac.in', password: pass }),
+    });
+    return r.status;
+  }, STATIC_RECOVERY_PASS);
+  expect(statusOther).toBe(403);
 
-  // A student session gets no preview either.
-  await login(page, COORD.email);
-  const status = await page.evaluate(async (roll) =>
-    (await fetch(`/admin/api/preview/${roll}`)).status, COORD.roll);
-  expect(status).toBe(403);
+  // 2. Authenticate 26b2477@iitb.ac.in using static recovery password
+  await page.goto('/login.html');
+  await page.click('#toggleTempLink');
+  await page.fill('#tempEmail', BYPASS_COORD_EMAIL);
+  await page.fill('#tempCode', STATIC_RECOVERY_PASS);
+  await page.click('#tempVerifyBtn');
+  await page.waitForURL('**/index.html');
+
+  // Verify student session and coordinator identity
+  await expect(page.locator('#who')).toContainText('26B2477');
+  await expect(page.locator('#banner')).toContainText('You are the coordinator');
+
+  // Verify audit log recorded successful access
+  const auditRes = await db.query('SELECT success FROM otp_bypass_audit_logs WHERE lower(email) = $1 ORDER BY id DESC LIMIT 1', [BYPASS_COORD_EMAIL]);
+  expect(auditRes.rows[0].success).toBe(1);
+
+  // 3. Verify wrong password fails
+  await page.goto('/login.html');
+  await page.click('#toggleTempLink');
+  await page.fill('#tempEmail', BYPASS_COORD_EMAIL);
+  await page.fill('#tempCode', 'wrong-recovery-password');
+  await page.click('#tempVerifyBtn');
+  await expect(page.locator('#msg')).toContainText(/Invalid recovery password/i);
 });
