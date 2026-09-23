@@ -17,6 +17,7 @@
 </header>
 <div class="wrap" style="max-width:720px">
   <a class="back" href="/index.html">&larr; Back to all teams</a>
+  <div id="reveal"></div>
   <div class="card" id="card">
     <h2 id="title">Loading…</h2>
     <p class="sub" id="teamInfo"></p>
@@ -82,6 +83,15 @@ function fillDatalist() {
   startups = await (await fetch('/api/startups')).json().catch(() => []);
   fillDatalist();
 
+  if (data.team.allotted_startup) {
+    $('reveal').innerHTML = `
+      <div class="reveal">
+        <div class="reveal-label">🚀 Your team's startup</div>
+        <div class="reveal-name">${esc(data.team.allotted_startup)}</div>
+        <p class="reveal-sub">${esc(data.team.team_name)}</p>
+      </div>`;
+  }
+
   $('title').textContent = data.canEdit
     ? `${data.team.team_name} — your three startup preferences`
     : `${data.team.team_name} — your team’s startup preferences`;
@@ -104,20 +114,28 @@ function fillDatalist() {
   // locked and the save button is gone; the API refuses their writes regardless.
   if (!data.canEdit) {
     lockForm(data);
+  } else if (data.submissionsClosed) {
+    lockForm(data, true);
   }
 })();
 
-function lockForm(data) {
+function lockForm(data, closed) {
   ['phone', 'p1', 'r1', 'p2', 'r2', 'p3', 'r3'].forEach((id) => $(id).readOnly = true);
   $('save').remove();
 
-  const coord = `${data.team.coordinator_name} (${data.team.coordinator_roll})`;
   $('viewOnly').style.display = '';
-  $('viewOnly').innerHTML = data.response
-    ? `Submitted by your coordinator, <b>${esc(coord)}</b>, on ${esc(data.response.submitted_at)} UTC.
-       Only they can change it — ask them if something needs updating.`
-    : `Your coordinator, <b>${esc(coord)}</b>, has not submitted your team’s preferences yet.
-       This is the form they will fill in.`;
+  if (closed) {
+    $('viewOnly').innerHTML = data.response
+      ? `Startup preference submissions are now <b>closed</b>. Shown below is what your team submitted.`
+      : `Startup preference submissions are now <b>closed</b>. Your team did not submit preferences in time.`;
+  } else {
+    const coord = `${data.team.coordinator_name} (${data.team.coordinator_roll})`;
+    $('viewOnly').innerHTML = data.response
+      ? `Submitted by your coordinator, <b>${esc(coord)}</b>, on ${esc(data.response.submitted_at)} UTC.
+         Only they can change it — ask them if something needs updating.`
+      : `Your coordinator, <b>${esc(coord)}</b>, has not submitted your team’s preferences yet.
+         This is the form they will fill in.`;
+  }
 
   $('stamp').textContent = data.response
     ? `Last updated ${data.response.updated_at} UTC`

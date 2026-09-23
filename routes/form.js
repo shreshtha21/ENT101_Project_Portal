@@ -12,7 +12,7 @@ const MAX_NOTE = 1000;
 const normalize = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 
 async function teamPayload(teamId) {
-  const tRes = await db.query('SELECT id, team_name, ta_poc, coordinator_name, coordinator_roll FROM teams WHERE id = $1', [teamId]);
+  const tRes = await db.query('SELECT id, team_name, ta_poc, allotted_startup, coordinator_name, coordinator_roll FROM teams WHERE id = $1', [teamId]);
   const t = tRes.rows[0];
   if (!t) return {};
   const mRes = await db.query('SELECT name, roll, phone, is_coordinator FROM students WHERE team_id = $1 ORDER BY slot', [teamId]);
@@ -30,9 +30,11 @@ router.get('/teams/:id/form', requireStudent, requireTeamMember, async (req, res
   );
   const row = rowRes.rows[0];
   const team = await teamPayload(req.teamId);
+  const submissionsClosed = (await db.getSetting('submissions_closed')) === '1';
   res.json({
     team,
     canEdit: !!req.student.is_coordinator,
+    submissionsClosed,
     coordinatorPhone: team.coordinator_phone || '',
     response: row
       ? {
@@ -47,6 +49,11 @@ router.get('/teams/:id/form', requireStudent, requireTeamMember, async (req, res
 
 // Only the team's coordinator may submit or edit. Stored against the team, not the student.
 router.post('/teams/:id/form', requireStudent, requireCoordinator, async (req, res) => {
+  const closed = (await db.getSetting('submissions_closed')) === '1';
+  if (closed) {
+    return res.status(403).json({ error: 'Startup preference submissions are closed. Contact your TA POC if you need a change.' });
+  }
+
   const phone = normalizePhone(req.body.phone);
   if (!phone) {
     return res.status(400).json({ error: `Your phone number is required. ${PHONE_HELP}`, field: 'phone' });

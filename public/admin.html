@@ -18,6 +18,12 @@
   <h2>Startup preference responses</h2>
   <div class="stats" id="stats"></div>
 
+  <div class="row" style="margin-top:16px;background:rgba(255,255,255,0.04);padding:12px 16px;border-radius:8px;align-items:center;gap:12px">
+    <b style="font-size:14px;color:var(--fg)">📝 Preference form:</b>
+    <span id="submissionsStatus">Loading…</span>
+    <button id="toggleSubmissions" class="ghost" style="padding:6px 14px;font-size:13px">Toggle</button>
+  </div>
+
   <!-- Static Emergency Recovery Password Card -->
   <div style="margin-top:20px;background:rgba(255,152,0,0.08);border:1px solid rgba(255,152,0,0.3);padding:16px 20px;border-radius:10px">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
@@ -87,13 +93,15 @@ function render() {
   const q = document.getElementById('q').value.toLowerCase().trim();
   const list = rows.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
   document.getElementById('tbl').innerHTML = `
-    <thead><tr><th>Team</th><th>TA POC</th><th>Coordinator</th><th>Members</th><th>Status</th>
+    <thead><tr><th>Team</th><th>TA POC</th><th>Startup Allocated</th><th>Coordinator</th><th>Members</th><th>Status</th>
       <th>Pref 1</th><th>Pref 2</th><th>Pref 3</th><th>Updated (UTC)</th></tr></thead>
     <tbody>${list.map((r) => `
       <tr>
         <td><b>${esc(r.team_name)}</b></td>
         <td><input class="ta-input" data-team="${r.team_id}" value="${esc(r.ta_poc)}"
               title="Type a TA name and press Enter to assign"></td>
+        <td><input class="ta-input startup-input" data-team="${r.team_id}" value="${esc(r.allotted_startup)}"
+              placeholder="Not allotted yet" title="Type the allotted startup and press Enter to save"></td>
         <td>
           <b>${esc(r.coordinator_name)}</b><br><span class="who">${esc(r.coordinator_roll)}</span><br>
           <button class="ghost" style="padding:2px 8px;font-size:11px;margin-top:4px" onclick="doImpersonate('${esc(r.coordinator_email)}')">👁️ View (Coord)</button>
@@ -118,7 +126,7 @@ function render() {
         <td>${esc(r.updated_at)}</td>
       </tr>`).join('')}</tbody>`;
 
-  document.querySelectorAll('.ta-input').forEach((inp) => {
+  document.querySelectorAll('.ta-input:not(.startup-input)').forEach((inp) => {
     inp.addEventListener('keydown', async (e) => {
       if (e.key !== 'Enter') return;
       const id = inp.dataset.team;
@@ -134,7 +142,55 @@ function render() {
       setTimeout(() => { inp.style.borderColor = ''; }, 900);
     });
   });
+
+  document.querySelectorAll('.startup-input').forEach((inp) => {
+    inp.addEventListener('keydown', async (e) => {
+      if (e.key !== 'Enter') return;
+      const id = inp.dataset.team;
+      inp.disabled = true;
+      const res = await fetch(`/admin/api/teams/${id}/startup`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allotted_startup: inp.value }),
+      });
+      const d = await res.json().catch(() => ({}));
+      inp.disabled = false;
+      if (res.ok) { inp.value = d.allotted_startup; const row = rows.find((x) => x.team_id == id); if (row) row.allotted_startup = d.allotted_startup; }
+      inp.style.borderColor = res.ok ? 'var(--ok)' : 'var(--err)';
+      setTimeout(() => { inp.style.borderColor = ''; }, 900);
+    });
+  });
 }
+
+let submissionsClosed = false;
+
+function renderSubmissionsStatus() {
+  document.getElementById('submissionsStatus').innerHTML = submissionsClosed
+    ? '<span class="pill" style="background:var(--err-soft);color:var(--err-ink)">Closed — students can no longer submit or edit</span>'
+    : '<span class="pill done">Open — coordinators can submit and edit</span>';
+  document.getElementById('toggleSubmissions').textContent = submissionsClosed ? 'Reopen submissions' : 'Close submissions';
+}
+
+async function loadSettings() {
+  const r = await fetch('/admin/api/settings');
+  if (!r.ok) return;
+  const d = await r.json();
+  submissionsClosed = !!d.submissionsClosed;
+  renderSubmissionsStatus();
+}
+
+document.getElementById('toggleSubmissions').addEventListener('click', async () => {
+  const next = !submissionsClosed;
+  const btn = document.getElementById('toggleSubmissions');
+  btn.disabled = true;
+  const r = await fetch('/admin/api/settings/submissions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ closed: next }),
+  });
+  btn.disabled = false;
+  if (!r.ok) return alert('Could not update submission status.');
+  const d = await r.json();
+  submissionsClosed = !!d.submissionsClosed;
+  renderSubmissionsStatus();
+});
 
 (async () => {
   const r = await fetch('/admin/api/responses');
@@ -146,9 +202,11 @@ function render() {
     <div class="stat"><b>${d.submitted}</b><span>submitted</span></div>
     <div class="stat"><b>${d.total - d.submitted}</b><span>pending</span></div>
     <div class="stat"><b>${d.students}</b><span>students</span></div>
-    <div class="stat"><b>${d.taAssigned}</b><span>TA POCs assigned</span></div>`;
+    <div class="stat"><b>${d.taAssigned}</b><span>TA POCs assigned</span></div>
+    <div class="stat"><b>${d.startupsAllotted}</b><span>startups allotted</span></div>`;
   render();
   loadBypassStatus();
+  loadSettings();
 })();
 document.getElementById('q').addEventListener('input', render);
 document.getElementById('impInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doImpersonate(e.target.value); });

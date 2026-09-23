@@ -109,10 +109,30 @@ A `POST /api/teams/:id/form` with a missing or malformed number is rejected with
 the Students tab, and both CSV exports. Like `ta_poc`, collected phone numbers survive a re-seed —
 `npm run seed` refreshes names, rolls and teams but never overwrites `students.phone`.
 
+## Closing submissions
+
+The admin console has a **Preference form: Open / Closed** toggle. Closing it immediately stops
+all coordinators from submitting or editing preferences — `POST /api/teams/:id/form` returns
+HTTP 403 regardless of who calls it — and every student sees a "submissions are closed" note on
+`/index.html` and a read-only `/form.html` showing whatever was last submitted. It's backed by a
+single `settings` row (`submissions_closed`), so it survives restarts and `npm run seed`. Reopen
+it the same way.
+
+## Final startup allotment
+
+Once the final startup is decided for a team, type it into the **Startup Allocated** column in
+the admin Responses table (press Enter to save), the same way `ta_poc` is assigned. As soon as a
+team has an allotment, every student sees it: a highlighted "🚀 Your team's startup" reveal at the
+top of `/index.html` and `/form.html?teamId=N` for that team's own members, and a `🚀 Startup: …`
+line on that team's card in the all-teams grid (visible to everyone, like the TA POC). It's stored
+in `teams.allotted_startup`, included in the CSV export, and — like `ta_poc` and `phone` — survives
+`npm run seed`.
+
 ## Data Schema
 
-- `teams` — 39 rows: team name, TA POC, coordinator details
+- `teams` — 39 rows: team name, TA POC, allotted startup, coordinator details
 - `students` — 195 rows: name, roll, derived IITB email, team, `is_coordinator`, `phone`
 - `responses` — one row per team (`UNIQUE(team_id)`), holding the three ranked preferences,
   who submitted them, and both timestamps. Editing updates the row; it never duplicates.
+- `settings` — key/value store; currently just `submissions_closed`.
 - `sessions` — PostgreSQL session store table managed by `connect-pg-simple`.

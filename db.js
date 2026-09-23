@@ -92,11 +92,30 @@ async function initDb() {
       user_agent   TEXT,
       success      INTEGER NOT NULL DEFAULT 1
     )`,
+    `CREATE TABLE IF NOT EXISTS settings (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )`,
   ];
 
   for (const stmt of ddlStatements) {
     await pool.query(stmt);
   }
+
+  await pool.query('ALTER TABLE teams ADD COLUMN IF NOT EXISTS allotted_startup TEXT');
+}
+
+async function getSetting(key) {
+  const r = await pool.query('SELECT value FROM settings WHERE key = $1', [key]);
+  return r.rows[0] ? r.rows[0].value : null;
+}
+
+async function setSetting(key, value) {
+  await pool.query(
+    `INSERT INTO settings (key, value) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    [key, value]
+  );
 }
 
 module.exports = {
@@ -104,4 +123,6 @@ module.exports = {
   query,
   getClient,
   initDb,
+  getSetting,
+  setSetting,
 };

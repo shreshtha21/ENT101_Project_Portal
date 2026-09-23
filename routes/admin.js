@@ -99,7 +99,7 @@ async function allRows() {
   }
 
   const teamsRes = await db.query(`
-    SELECT t.id AS team_id, t.team_name, t.ta_poc,
+    SELECT t.id AS team_id, t.team_name, t.ta_poc, t.allotted_startup,
            t.coordinator_name, t.coordinator_roll, t.coordinator_email,
            r.preferences_json, r.submitted_by_roll, r.submitted_at, r.updated_at
     FROM teams t LEFT JOIN responses r ON r.team_id = t.id
@@ -112,6 +112,7 @@ async function allRows() {
       team_id: t.team_id,
       team_name: t.team_name,
       ta_poc: t.ta_poc,
+      allotted_startup: t.allotted_startup || '',
       coordinator_name: t.coordinator_name,
       coordinator_roll: t.coordinator_roll,
       coordinator_email: t.coordinator_email,
@@ -127,6 +128,18 @@ async function allRows() {
   });
 }
 
+// Whether the startup-preference form is open to new/edited submissions.
+router.get('/api/settings', requireAdmin, async (req, res) => {
+  const closed = (await db.getSetting('submissions_closed')) === '1';
+  res.json({ submissionsClosed: closed });
+});
+
+router.post('/api/settings/submissions', requireAdmin, async (req, res) => {
+  const closed = !!req.body.closed;
+  await db.setSetting('submissions_closed', closed ? '1' : '0');
+  res.json({ ok: true, submissionsClosed: closed });
+});
+
 // Assign / change a team's TA POC.
 router.post('/api/teams/:id/ta', requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id, 10);
@@ -135,6 +148,16 @@ router.post('/api/teams/:id/ta', requireAdmin, async (req, res) => {
   const r = await db.query('UPDATE teams SET ta_poc = $1 WHERE id = $2', [ta || 'Not assigned', id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Team not found' });
   res.json({ ok: true, ta_poc: ta || 'Not assigned' });
+});
+
+// Assign / change a team's final allotted startup.
+router.post('/api/teams/:id/startup', requireAdmin, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const startup = String(req.body.allotted_startup == null ? '' : req.body.allotted_startup).replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid team id' });
+  const r = await db.query('UPDATE teams SET allotted_startup = $1 WHERE id = $2', [startup || null, id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Team not found' });
+  res.json({ ok: true, allotted_startup: startup });
 });
 
 router.get('/api/responses', requireAdmin, async (req, res) => {
@@ -146,6 +169,7 @@ router.get('/api/responses', requireAdmin, async (req, res) => {
     submitted: rows.filter((r) => r.submitted).length,
     students: studentCount,
     taAssigned: rows.filter((r) => r.ta_poc && r.ta_poc !== 'Not assigned').length,
+    startupsAllotted: rows.filter((r) => r.allotted_startup).length,
     rows,
   });
 });
@@ -155,7 +179,7 @@ router.get('/api/export.csv', requireAdmin, async (req, res) => {
   const header = [
     'Team ID', 'Team Name', 'TA POC', 'Coordinator Name', 'Coordinator Roll', 'Coordinator Email',
     'Members', 'Submitted', 'Preference 1', 'Reason 1', 'Preference 2', 'Reason 2',
-    'Preference 3', 'Reason 3', 'Submitted By', 'Submitted At (UTC)', 'Updated At (UTC)',
+    'Preference 3', 'Reason 3', 'Submitted By', 'Submitted At (UTC)', 'Updated At (UTC)', 'Allotted Startup',
   ];
   const lines = [header.map(q).join(',')];
   const rows = await allRows();
@@ -165,7 +189,7 @@ router.get('/api/export.csv', requireAdmin, async (req, res) => {
       r.members.map((m) => `${m.name} (${m.roll})${m.coordinator ? ' [coordinator]' : ''}`).join('; '),
       r.submitted ? 'Yes' : 'No',
       r.preference1, r.reason1, r.preference2, r.reason2, r.preference3, r.reason3,
-      r.submitted_by_roll, r.submitted_at, r.updated_at,
+      r.submitted_by_roll, r.submitted_at, r.updated_at, r.allotted_startup,
     ].map(q).join(','));
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

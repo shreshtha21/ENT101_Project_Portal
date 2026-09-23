@@ -43,6 +43,7 @@ function render() {
         ${t.isMyTeam ? '· <span class="pill mine">your team</span>' : ''}
         ${t.submitted ? '<span class="pill done">submitted</span>' : ''}</div>
       <div class="ta">TA POC: <b>${esc(t.ta_poc)}</b></div>
+      ${t.allotted_startup ? `<div class="startup">🚀 Startup: <b>${esc(t.allotted_startup)}</b></div>` : ''}
       <ul class="members">
         ${t.members.map((m) => `<li${m.coordinator ? ' class="coord"' : ''}>
             ${esc(m.name)} <span class="roll">${esc(m.roll)}</span>
@@ -50,7 +51,9 @@ function render() {
           </li>`).join('')}
       </ul>
       ${t.canSubmit
-        ? `<button onclick="location.href='/form.html?teamId=${t.id}'">${t.submitted ? 'Edit preferences' : 'Submit preferences'}</button>`
+        ? (data.submissionsClosed
+            ? `<button class="ghost" onclick="location.href='/form.html?teamId=${t.id}'">${t.submitted ? 'View preferences' : 'View form'} (submissions closed)</button>`
+            : `<button onclick="location.href='/form.html?teamId=${t.id}'">${t.submitted ? 'Edit preferences' : 'Submit preferences'}</button>`)
         : t.canViewResponse
           ? `<button class="ghost" onclick="location.href='/form.html?teamId=${t.id}'"
                 title="See what your coordinator submitted">
@@ -68,12 +71,28 @@ function render() {
   data = await (await fetch('/api/teams')).json();
   const mine = data.teams.find((t) => t.isMyTeam);
   const needsPhone = data.me.isCoordinator && !data.me.phone;
-  document.getElementById('banner').innerHTML = me.isCoordinator
-    ? `<div class="note ok">You are the coordinator for ${esc(mine.team_name)} — you submit its three startup preferences${needsPhone ? ' and your contact number, which is required' : ''}.
-       <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'Edit them' : 'Submit them now'} &rarr;</a></div>`
-    : `<div class="note">You are on ${esc(mine.team_name)}. Your coordinator,
-       <b>${esc(mine.coordinator_name)}</b>, submits the team's three startup preferences.
-       <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'See what they submitted' : 'See your team’s form'} &rarr;</a></div>`;
+  const banner = document.getElementById('banner');
+
+  if (mine.allotted_startup) {
+    banner.innerHTML = `
+      <div class="reveal">
+        <div class="reveal-label">🚀 Your team's startup</div>
+        <div class="reveal-name">${esc(mine.allotted_startup)}</div>
+        <p class="reveal-sub">${esc(mine.team_name)} · TA POC: ${esc(mine.ta_poc)} ·
+          <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'View your submitted preferences' : 'View your team’s form'} &rarr;</a></p>
+      </div>`;
+  } else if (data.submissionsClosed) {
+    banner.innerHTML =
+      `<div class="note">Startup preference submissions are now <b>closed</b>.
+         <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'View your team’s preferences' : 'View your team’s form'} &rarr;</a></div>`;
+  } else {
+    banner.innerHTML = me.isCoordinator
+      ? `<div class="note ok">You are the coordinator for ${esc(mine.team_name)} — you submit its three startup preferences${needsPhone ? ' and your contact number, which is required' : ''}.
+         <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'Edit them' : 'Submit them now'} &rarr;</a></div>`
+      : `<div class="note">You are on ${esc(mine.team_name)}. Your coordinator,
+         <b>${esc(mine.coordinator_name)}</b>, submits the team's three startup preferences.
+         <a href="/form.html?teamId=${mine.id}">${mine.submitted ? 'See what they submitted' : 'See your team’s form'} &rarr;</a></div>`;
+  }
   render();
 })();
 document.getElementById('q').addEventListener('input', render);
